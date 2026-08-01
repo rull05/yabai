@@ -1,0 +1,55 @@
+{
+  "name": "yabai",
+  "version": "1.0.0",
+  "description": "",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "example:basic": "npm run build && npm --prefix examples/basic run start",
+    "example:command-register": "npm run build && npm --prefix examples/command-register run start",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rull05/yabai.git"
+  },
+  "keywords": [],
+  "author": "Rull05",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/rull05/yabai/issues"
+  },
+  "homepage": "https://github.com/rull05/yabai#readme",
+  "devDependencies": {
+    "@types/fluent-ffmpeg": "^2.1.28",
+    "@types/node": "^26.1.2",
+    "@types/pg": "^8.20.0",
+    "typescript": "^7.0.2",
+    "baileys": "^7.0.0-rc14",
+    "mongodb": "^7.5.0",
+    "pg": "^8.22.0"
+  },
+  "peerDependencies": {
+    "baileys": "*",
+    "mongodb": "^7.5.0",
+    "pg": "^8.22.0"
+  },
+  "peerDependenciesMeta": {
+    "baileys": {
+      "optional": true
+    },
+    "mongodb": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@cacheable/node-cache": "^3.1.1",
+    "axios": "^1.19.0",
+    "fluent-ffmpeg": "^2.1.3"
+  }
+}

@@ -1,0 +1,31 @@
+import { jidDecode, WAMessage } from 'baileys'
+
+import { IdEntry, YabaiSender } from '../types/index.js'
+import type { GroupSender } from './group-sender.js'
+
+export class PrivateSender implements YabaiSender<'private'> {
+  id: string
+  pn?: string
+  pushName?: string
+  user: string
+
+  constructor({ id, pn }: IdEntry, message: WAMessage) {
+    this.id = id
+    this.pn = pn
+    const jid = jidDecode(pn || id)
+    this.user = jid?.user!
+    this.pushName = message.pushName ?? this.user
+  }
+
+  isAdmin(): boolean {
+    return false
+  }
+
+  isSuperAdmin(): boolean {
+    return false
+  }
+
+  inGroup(): this is GroupSender<any> {
+    return false
+  }
+}
