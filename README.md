@@ -30,7 +30,7 @@ const auth = await useMultiFileAuthState('auth_info')
 
 new Yabai({ auth })
   .usePairing({
-    number: '6281234567890',
+    number: '628123xxxxx',
     onCode(code) {
       console.log('Pairing code:', code)
     },
@@ -48,27 +48,39 @@ new Yabai({ auth })
 You can register commands manually or load them from a folder.
 
 ```ts
+import "dotenv/config.js"
 import { Yabai, Command } from 'yabai'
+import { useMultiFileAuthState } from 'baileys'
+import path from "node:path"
+
+const auth = await useMultiFileAuthState('auth_info')
 
 const bot = new Yabai({ auth })
+  .withOptions({ prefix: '!' })
+  .usePairing({
+    number: process.env.BOT_NUMBER!,
+    onCode(code) {
+      console.log('Pairing code:', code)
+    }
+  })
 
-bot.register(
-  new Command('help', async ({ message }) => {
-    await message.reply('Available commands: ping, help')
-  }),
-)
+const sayCommand = new Command()
+  .name('say')
+  .description('Replies with the same message')
+  .action(async (ctx) => {
+    ctx.reply(ctx.text)
+  })
 
-await bot.loadCommandsFrom('./commands')
+bot.register(sayCommand)
+
+// See examples/command-register for more detail
+const commandsDir = path.join(import.meta.dirname, 'commands')
+await bot.loadCommandsFrom(commandsDir) 
+
+bot.run()
 ```
 
-## Message Helpers
 
-Yabai exposes a rich message object that supports:
-
-- replying to messages
-- editing sent messages
-- reading text content
-- handling group/private conversation context
 
 ## Example Project
 
@@ -76,6 +88,7 @@ A basic example is included in the repository under the examples folder.
 
 ```bash
 npm run example:basic
+npm run example:command-register
 ```
 
 ## Build
