@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://i.ibb.co.com/b5MT4v4m/20260802-140031.png" alt="Yabai" width="50%">
+</p>
+
 # Yabai
 
 Yabai is a lightweight TypeScript framework for building WhatsApp bots and automation on top of Baileys.
