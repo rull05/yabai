@@ -15,7 +15,7 @@ It gives you a simple event-driven API for handling incoming messages, registeri
 ## Installation
 
 ```bash
-npm install yabai baileys
+npm install github:rull05/yabai baileys
 ```
 
 If you are using the example auth helpers, you may also want the Baileys auth state utilities.
