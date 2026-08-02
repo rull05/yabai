@@ -14,6 +14,9 @@
     "type": "git",
     "url": "git+https://github.com/rull05/yabai.git"
   },
+  "files": [
+    "dist/**/*"
+  ],
   "keywords": [],
   "author": "Rull05",
   "license": "MIT",
