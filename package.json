@@ -6,6 +6,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "prepare": "npm run build",
+    "prepack": "npm run build",
     "example:basic": "npm run build && npm --prefix examples/basic run start",
     "example:command-register": "npm run build && npm --prefix examples/command-register run start",
     "test": "echo \"Error: no test specified\" && exit 1"
