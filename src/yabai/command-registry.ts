@@ -4,6 +4,7 @@ import path from 'node:path'
 import { Command } from '../command/command.js'
 import type { AnyCommand, MaybePromise, Logger } from '../types/index.js'
 import { isPlainObject } from '../utils/index.js'
+import { pathToFileURL } from 'node:url'
 
 
 const LOADABLE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'])
@@ -39,6 +40,7 @@ export class CommandRegistry {
     filepath: string,
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<void> {
+    filepath = path.resolve(filepath)
     // If a previous load of this file registered under a different
     // command name (the file was edited to rename the command), evict
     // the stale entry - otherwise a rename across a hot-reload leaves an
@@ -53,7 +55,9 @@ export class CommandRegistry {
       this.register(cmd, filepath)
     }
 
-    const mod = await import(filepath + '?update=' + Date.now())
+    const url = pathToFileURL(filepath)
+    url.searchParams.set('update', String(Date.now()))
+    const mod = await import(url.href)
     if (mod.default instanceof Command) await registerAndCallback(mod.default)
     else if (mod instanceof Command) await registerAndCallback(mod)
     else if (isPlainObject(mod)) {
@@ -75,6 +79,7 @@ export class CommandRegistry {
     directory: string,
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<void> {
+    directory = path.resolve(directory)
     const entries = await readdir(directory)
 
     const results = await Promise.allSettled(
