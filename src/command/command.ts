@@ -54,7 +54,9 @@ import { buildContext, createRedirectFunction, redirectPath } from './context.js
 import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } from './context-fields.js'
 import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
 import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
-import { executeCommand, processHearsHooks } from './executor.js'
+import { executeCommand, processHearsHooks, type ExecutionAccess } from './executor.js'
+import { compileExecution, type ExecutionPlan, type ExecutionPlanInfo } from './compiler.js'
+import type { ActionWrapper } from './wrapper.js'
 import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot, type InheritedApplicationMacros } from './scope.js'
 import { expandMacros, macroEntries, mergeMacroDefinitions, MacroError, type AppliedMacro, type RuntimeMacro, type MacroRegistry, type MacroFactory, type MacroConfig, type ConfigurationCheck, type ConfiguredSingleton, type ConfiguredMetadata, type MacroDefinitionCheck, type MacroExpansion, type MacroCompositionCheck } from './macro.js'
 import { describeSchema, type SchemaDescription } from '../options.js'
@@ -197,6 +199,7 @@ export class Command<
     #mounting = false
     #mountState?: 'pending' | 'attached' | 'failed'
     // Kept separate from generic before hooks so priorities cannot move security stages.
+    #wrappers: ActionWrapper<YabaiContext<Scope, Metadata, Singleton>>[] = []
     private earlyGuards: Guard<PolicyContext<Scope>>[] = []
     private resolvedGuards: Guard<YabaiContext<Scope, Metadata, Singleton>>[] = []
     private ratePolicies: RatePolicy[] = []
@@ -209,6 +212,9 @@ export class Command<
     private _globalPrefixCache: PrefixCache | null = null
     private _displayCache: string | null = null
     private _subcommandsCache: Readonly<Singleton['subcommands']> | null = null
+    #executionRevision = 0
+    #planSequence = 0
+    #compiled?: { dependencies: readonly [AnyCommand, number][]; handlers: readonly unknown[]; plan: ExecutionPlan }
     private _dirtyHooks = new Set<keyof HookStore>()
 
     constructor(config: CommandConfig<Scope>)
@@ -461,6 +467,7 @@ export class Command<
     guard(fn: Guard<PolicyContext<Scope>>): this {
         if (typeof fn !== 'function') throw new TypeError('Guard must be a function')
         this.earlyGuards.push(fn)
+        this.#executionRevision++
         return this
     }
 
@@ -469,11 +476,13 @@ export class Command<
         if (typeof fn !== 'function') throw new TypeError('Guard must be a function')
         if (this.subcommands.size || this.#mounting) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command or registration before mounting children')
         this.resolvedGuards.push(fn)
+        this.#executionRevision++
         return this
     }
 
     rateLimit(options: RateLimitOptions): this {
         this.ratePolicies.push(createRatePolicy(options))
+        this.#executionRevision++
         return this
     }
 
@@ -486,6 +495,7 @@ export class Command<
         if (typeof fn !== 'function') throw new TypeError('Finalizer must be a function')
         this.assertScopeOpen()
         this.finalizers.push(fn)
+        this.#executionRevision++
         return this
     }
 
@@ -640,6 +650,14 @@ export class Command<
         } else {
             this.handler.push(handler)
         }
+        return this
+    }
+
+    /** Wrap each local action, after all guards, validation and admission. First registered is outermost. */
+    wrap(wrapper: ActionWrapper<YabaiContext<Scope, Metadata, Singleton>>): this {
+        if (typeof wrapper !== 'function') throw new TypeError('Action wrapper must be a function')
+        this.#wrappers.push(wrapper)
+        this.#executionRevision++
         return this
     }
 
@@ -847,6 +865,7 @@ export class Command<
         this._globalPrefixCache = null
         this.invalidateDisplayCache()
         this.event = mergeHooks(this.event, cmd.event)
+        this.#wrappers.push(...cmd.#wrappers as unknown as ActionWrapper<YabaiContext<Scope, Metadata, Singleton>>[])
         this.earlyGuards.push(...cmd.earlyGuards)
         this.resolvedGuards.push(...cmd.resolvedGuards)
         this.ratePolicies.push(...cmd.ratePolicies)
@@ -948,7 +967,7 @@ export class Command<
     /** @internal Application declarations are a global, non-routable parent. */
     assertApplicationExtension(): void {
         if (this.meta.scope !== 'all' || this.meta.name || this.meta.pattern || this.parent ||
-            this.#visibility !== 'global' || this.handler.length || this.subcommands.size || this.event.hears?.length) {
+            this.#visibility !== 'global' || this.#wrappers.length || this.handler.length || this.subcommands.size || this.event.hears?.length) {
             throw new TypeError('Application extensions must retain an unnamed global builder without actions, hears hooks or children')
         }
     }
@@ -1123,17 +1142,49 @@ export class Command<
         if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
         if (!target.acceptsScope(context.kind)) return
         if (!target.handler.length && target.subcommands.size) return
-        const ancestors: AnyCommand[] = []
-        for (let current: AnyCommand | undefined = target; current; current = current.parent) ancestors.unshift(current)
-        await executeCommand(target, context, {
-            getHooks: event => target.getHooks(event),
-            respond: (ctx, result) => target.maybeResponse(ctx, result),
-            earlyGuards: [...new Set(ancestors.flatMap(command => command.earlyGuards))],
-            resolvedGuards: [...target.resolvedGuards],
-            policies: ancestors.flatMap(command => command.ratePolicies),
-            finalizers: [...target.finalizers],
-        })
+        if (context.yabai?.executionMode === 'compiled') {
+            await target.executionPlan().execute(context)
+        } else await executeCommand(target, context, target.executionAccess())
     }
+
+    private executionAccess(): ExecutionAccess {
+        const ancestors: AnyCommand[] = []
+        for (let current: AnyCommand | undefined = this; current; current = current.parent) ancestors.unshift(current)
+        return {
+            getHooks: event => this.getHooks(event),
+            respond: (ctx, result) => this.maybeResponse(ctx, result),
+            wrappers: [...this.#wrappers] as unknown as ExecutionAccess['wrappers'],
+            earlyGuards: [...new Set(ancestors.flatMap(command => command.earlyGuards))],
+            resolvedGuards: [...this.resolvedGuards] as unknown as ExecutionAccess['resolvedGuards'],
+            policies: ancestors.flatMap(command => command.ratePolicies),
+            finalizers: [...this.finalizers] as unknown as ExecutionAccess['finalizers'],
+        }
+    }
+
+    private executionPlan(): ExecutionPlan {
+        const cached = this.#compiled
+        if (cached && cached.handlers.length === this.handler.length) {
+            let valid = true
+            for (let i = 0; i < this.handler.length; i++) {
+                if (cached.handlers[i] !== this.handler[i]) { valid = false; break }
+            }
+            let i = 0
+            for (let current: AnyCommand | undefined = this; valid && current; current = current.parent, i++) {
+                const dep = cached.dependencies[i]
+                if (!dep || dep[0] !== current || dep[1] !== current.#executionRevision) valid = false
+            }
+            if (valid && i === cached.dependencies.length) return cached.plan
+        }
+        const dependencies: [AnyCommand, number][] = []
+        for (let current: AnyCommand | undefined = this; current; current = current.parent) dependencies.push([current, current.#executionRevision])
+        const handlers = [...this.handler]
+        const plan = compileExecution(this as unknown as AnyCommand, this.executionAccess(), ++this.#planSequence)
+        this.#compiled = { dependencies, handlers, plan }
+        return plan
+    }
+
+    /** Prepare or refresh a plan, returning metadata only (not a callable policy bypass). */
+    getExecutionPlanInfo(): ExecutionPlanInfo { return this.executionPlan().info }
 
     protected buildContext(
         yabai: Yabai<any, any>,
@@ -1204,6 +1255,7 @@ export class Command<
         const store = (this.event[event] ??= [] as any)
         store.push(...(containers as any))
         this._dirtyHooks.add(event)
+        this.#executionRevision++
         if (event === 'hears' && containers.length) this.routingChanged()
     }
 
@@ -1255,6 +1307,7 @@ export class Command<
     }
 
     private markAllHooksDirty(): void {
+        this.#executionRevision++
         this._dirtyHooks.add('beforeHandle')
         this._dirtyHooks.add('afterHandle')
         this._dirtyHooks.add('error')

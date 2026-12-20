@@ -20,8 +20,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.7.0 | Typed macro expansion | Typed input and inferred context; recursive expansion bounds; no hot-path expansion |
 | 1.8.0 | Generic application and plugin engine | Sync/async dependencies, deduplication, cycle detection, startup rollback and reverse shutdown; typed composition |
 | 1.9.0 | Named models and advanced schemas | Structured collections, input/output types, transforms, async validation, Standard Schema interoperability; precise errors |
-| 1.10.0 | Lexer and argument grammar (candidate) | Quotes, escapes, variadics, rest and repeated flags; source positions; parser/validation separation |
-| 1.11.0 | Execution compiler | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |
+| 1.10.0 | Lexer and argument grammar | Quotes, escapes, variadics, rest and repeated flags; source positions; parser/validation separation |
+| 1.11.0 | Execution compiler (candidate) | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |
 | 1.12.0 | Context dependencies and lazy resolution | Lightweight envelopes, explicit requirements, no unnecessary metadata requests; conservative optional inference |
 | 1.13.0 | Tracing | Structured stage timings and correlation, low disabled overhead, privacy-safe default fields |
 | 1.14.0 | Scheduler | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |

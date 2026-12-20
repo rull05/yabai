@@ -241,3 +241,7 @@ const admin = new Command().name('admin').use(policies)
 ```
 
 See [macro declarations, typed nested configuration and limitations](docs/MACROS.md). Run `npm run benchmark:macro` to compare direct and macro-configured workloads.
+
+### Execution compiler (v1.11)
+
+Enable reusable closure-based execution plans with `app.compile()`. Use `app.useExecutionMode('dynamic')` to return to the reference interpreter. See [execution compiler](docs/COMPILER.md) for invalidation, action wrappers, differential tests and benchmarks.
