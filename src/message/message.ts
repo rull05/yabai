@@ -47,7 +47,7 @@ type DownloadType = 'buffer' | 'stream'
 type DownloadResult<T extends DownloadType> = T extends 'buffer' ? Buffer : Transform
 
 export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
-  public readonly kind: YabaiMessageKind
+  public readonly kind: Kind
 
   webMessage: WAMessage
   message: proto.IMessage
@@ -59,7 +59,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   msg: ReturnType<typeof getInnerMessage>
   mimetype: string
   type: MessageObjectKeys | 'conversation'
-  mentions: YabaiSender<Kind>[]
+  mentions: YabaiSender<YabaiMessageKind>[]
   isViewonce: boolean
   text: string
 
@@ -74,7 +74,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     this.chat = this.buildChat()
     this.sender = this.buildSender(this.chat, this.chat.isGroup())
 
-    this.kind = isJidGroup(this.chat.id) ? 'group' : 'private'
+    this.kind = (isJidGroup(this.chat.id) ? 'group' : 'private') as Kind
 
     const message = normalizeMessageContent(webMessage.message)
     const type = getContentType(message) as keyof WAMessage
@@ -91,7 +91,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     this.key = webMessage.key
   }
 
-  clone(overrides?: Partial<YabaiMessage>): YabaiMessage<Kind> {
+  clone(overrides?: Partial<YabaiMessage<Kind>>): YabaiMessage<Kind> {
     const cloned = Object.create(Object.getPrototypeOf(this))
     Object.assign(cloned, this, overrides)
     return cloned
@@ -287,7 +287,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     return !this.isGroup()
   }
 
-  getMentions(innerMessage: ReturnType<typeof getInnerMessage>): YabaiSender<Kind>[] {
+  getMentions(innerMessage: ReturnType<typeof getInnerMessage>): YabaiSender<YabaiMessageKind>[] {
     const mentions = getMentions(innerMessage)
     if (this.isGroup()) {
       return mentions.map((id) => {
@@ -301,10 +301,9 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
           },
           participant.pn?.split('@')[0] || participant.id.split('@')[0]!,
         )
-      }) as YabaiSender<Kind>[]
+      })
     }
-    // @ts-ignore
-    return mentions.map((id) => this.buildPrivateSender({ id })) as YabaiSender<Kind>[]
+    return mentions.map((id) => this.buildPrivateSender({ id }))
   }
 
   private buildChat(): YabaiChat<Kind> {

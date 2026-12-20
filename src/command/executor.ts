@@ -44,7 +44,7 @@ async function runBeforeHooks(access: ExecutionAccess, context: AnyYabaiContext)
             continue
         }
 
-        if (isPlainObject(result)) {
+        if (subType === 'resolve' || isPlainObject(result)) {
             mergeHookResult(context, result, subType)
         }
     }
