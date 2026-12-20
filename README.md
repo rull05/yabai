@@ -124,3 +124,18 @@ if (result.success) console.log(result.value) // 25
 ```
 
 Run `npm run test:types` for compile-time regression checks.
+
+### Typed command context (v1.4)
+
+```ts
+const counter = new Command()
+  .name('counter')
+  .state('count', 0)
+  .options({ increment: t.int().default(1) })
+  .action(ctx => {
+    ctx.store.count += ctx.options.increment
+    return `Count: ${ctx.store.count}`
+  })
+```
+
+See [command type system and migration notes](docs/COMMAND-TYPES.md) for state, lifecycle inference, composition, collision checks, scope and redirect behavior.

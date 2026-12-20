@@ -7,6 +7,13 @@ import type {
     AnyYabaiContext,
     AnyYabaiMessage,
     CommandConfig,
+    CompositionCheck,
+    ContextExtension,
+    ContextKeys,
+    NewFieldName,
+    ReservedContextKey,
+    YabaiDeriveContext,
+    YabaiCommandAfterHandler,
     CommandMetadata,
     HookContainer,
     HookStore,
@@ -25,8 +32,6 @@ import type {
     SingletonBase,
 } from '../types/index.js'
 import {
-    isPlainObject,
-    mergeDeep,
     mergeHooks,
     mergeMeta,
     mergePattern,
@@ -42,6 +47,7 @@ import { sendCommandResponse } from './response.js'
 import type { RuntimeMetadata } from './metadata.js'
 import { matchCommand } from './matcher.js'
 import { buildContext, createRedirectFunction } from './context.js'
+import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } from './context-fields.js'
 import { executeCommand, processHearsHooks } from './executor.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
@@ -62,6 +68,8 @@ export class Command<
     },
     const in out Singleton extends SingletonBase = {
         decorator: {}
+        derive: {}
+        store: {}
         resolve: {}
         options: {}
         arguments: {}
@@ -154,7 +162,7 @@ export class Command<
     // ---------------------------------------------------------------------------
     // Mutable State
     // ---------------------------------------------------------------------------
-    protected singleton = { decorator: {}, store: {}, resolve: {}, options: {}, arguments: {}, subcommands: {} } as SingletonBase
+    protected singleton = { decorator: {}, derive: {}, store: {}, resolve: {}, options: {}, arguments: {}, subcommands: {} } as SingletonBase
     handler: YabaiCommandHandler<Scope, Metadata, Singleton>[] = []
 
     private event: Partial<HookStore> = {}
@@ -167,10 +175,13 @@ export class Command<
     private _localPrefixCache: PrefixCache | null = null
     private _globalPrefixCache: PrefixCache | null = null
     private _displayCache: string | null = null
-    private _subcommandsCache: Singleton['subcommands'] | null = null
+    private _subcommandsCache: Readonly<Singleton['subcommands']> | null = null
     private _dirtyHooks = new Set<keyof HookStore>()
 
+    constructor(config: CommandConfig<Scope>)
+    constructor(...args: [Scope] extends ['all'] ? [config?: Partial<CommandConfig<Scope>>] : [config: CommandConfig<Scope>])
     constructor(config: Partial<CommandConfig<Scope>> = {}) {
+        assertScopeNarrowing('all', config.scope ?? 'all')
         // Preserve the original enumerable own metadata property.
         Object.defineProperty(this, 'meta', {
             ...Object.getOwnPropertyDescriptor(Command.prototype, 'meta'),
@@ -198,8 +209,8 @@ export class Command<
     }
 
 
-    get store(): Record<string, unknown> {
-        return (this.singleton as any).store ??= {}
+    get store(): Singleton['store'] {
+        return this.singleton.store as Singleton['store']
     }
 
     // =========================================================================
@@ -376,7 +387,8 @@ export class Command<
         return this as any
     }
 
-    scope<S extends YabaiCommandScope>(scope: S, hint?: string): Command<S, Metadata, Singleton> {
+    scope<S extends YabaiCommandScope>(scope: S & ScopeAssignable<Scope, S>, hint?: string): Command<S, Metadata, Singleton> {
+        assertScopeNarrowing(this.meta.scope, scope)
         this.meta.scope = scope as unknown as Scope
         this.meta.scopeHint = hint
         return this as any
@@ -414,20 +426,21 @@ export class Command<
 
     onBeforeAction<Fn extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
-        priority = PRIORITY.BEFORE_ACTION,
+        priority: number = PRIORITY.BEFORE_ACTION,
     ): Command<Scope, Metadata, Singleton> {
+        if (!Number.isFinite(priority) || priority < PRIORITY.BEFORE_ACTION) throw new RangeError('Before-action priority must follow validation and resolution')
         this.pushHooks('beforeHandle', createHookContainers(fn, undefined, priority))
         return this as any
     }
 
-    onAfterAction<Fn extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
+    onAfterAction<Fn extends YabaiCommandAfterHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
     ): Command<Scope, Metadata, Singleton> {
         this.pushHooks('afterHandle', createHookContainers(fn))
         return this as any
     }
 
-    onError<Fn extends YabaiCommandOnError<Scope, Error>>(
+    onError<Fn extends YabaiCommandOnError<Scope, Error, Metadata, Singleton>>(
         fn: Fn,
     ): Command<Scope, Metadata, Singleton> {
         this.pushHooks('error', createHookContainers(fn))
@@ -441,23 +454,18 @@ export class Command<
         return this as any
     }
 
-    resolve<
-        const Resolver extends YabaiCommandHandler<
-            Scope,
-            Metadata,
-            Singleton,
-            Record<string, unknown>
-        >,
-    >(
-        resolver: Resolver,
+    resolve<const R extends Record<string, unknown>>(
+        resolver: (ctx: YabaiContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | Promise<ContextExtension<R, Singleton>>,
     ): Command<
         Scope,
         Metadata,
         {
             decorator: Singleton['decorator']
-            resolve: Singleton['resolve'] & Awaited<ReturnType<Resolver>>
+            resolve: Singleton['resolve'] & R
             options: Singleton['options']
             arguments: Singleton['arguments']
+            derive: Singleton['derive']
+            store: Singleton['store']
             subcommands: Singleton['subcommands']
         }
     > {
@@ -477,6 +485,8 @@ export class Command<
             decorator: Singleton['decorator']
             options: Singleton['options']
             arguments: Prettify<Singleton['arguments'] & InferOptions<Scope, Arguments>>
+            derive: Singleton['derive']
+            store: Singleton['store']
             subcommands: Singleton['subcommands']
         }
     > {
@@ -504,6 +514,8 @@ export class Command<
             decorator: Singleton['decorator']
             options: Singleton['options'] & InferOptions<Scope, Flags>
             arguments: Singleton['arguments']
+            derive: Singleton['derive']
+            store: Singleton['store']
             subcommands: Singleton['subcommands']
         }
     > {
@@ -520,7 +532,7 @@ export class Command<
 
     action<Handler extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         handler: Handler | string,
-    ): Command<Scope, Prettify<Metadata & { handler: Handler }>, Singleton> {
+    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & { handler: Handler }>, Singleton> {
         if (typeof handler === 'string') {
             this.handler.push(async () => handler as Awaited<ReturnType<Handler>>)
         } else {
@@ -530,7 +542,7 @@ export class Command<
     }
 
     decorate<const Name extends string, Value>(
-        name: Name,
+        name: NewFieldName<Name, ReservedContextKey | ContextKeys<Singleton>>,
         value: Value,
     ): Command<
         Scope,
@@ -540,43 +552,45 @@ export class Command<
             resolve: Singleton['resolve']
             options: Singleton['options']
             arguments: Singleton['arguments']
+            derive: Singleton['derive']
+            store: Singleton['store']
             subcommands: Singleton['subcommands']
         }
     > {
+        assertContextKey(name)
+        assertNewKeys(this.singleton.decorator, [name], 'decorator')
         this.singleton.decorator[name] = value
         return this as any
     }
 
 
     state<const Name extends string, Value>(
-        name: Name,
+        name: NewFieldName<Name, keyof Singleton['store'] | keyof Object | '__proto__' | 'prototype' | 'constructor'>,
         value: Value,
-    ): Command<Scope, Metadata, Singleton> {
-        this.store[name] = value
+    ): Command<Scope, Metadata, Prettify<Omit<Singleton, 'store'> & { store: Singleton['store'] & Record<Name, Value> }>> {
+        assertNewKeys(this.singleton.store, [name], 'state')
+        this.singleton.store[name] = value
         return this as any
     }
 
-
-    derive<
-        const Fn extends (
-            ctx: YabaiContext<Scope, Metadata, Singleton>,
-        ) => Record<string, unknown> | Promise<Record<string, unknown>>,
-    >(
-        fn: Fn,
+    derive<const R extends Record<string, unknown>>(
+        fn: (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | Promise<ContextExtension<R, Singleton>>,
     ): Command<
         Scope,
         Metadata,
         {
-            decorator: Singleton['decorator'] & Awaited<ReturnType<Fn>>
+            decorator: Singleton['decorator']
             resolve: Singleton['resolve']
             options: Singleton['options']
             arguments: Singleton['arguments']
+            derive: Singleton['derive'] & R
+            store: Singleton['store']
             subcommands: Singleton['subcommands']
         }
     > {
-        const handler = async (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
+        const handler = async (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => {
             const result = await fn(ctx)
-            if (isPlainObject(result)) Object.assign(ctx as object, result)
+            extendContext(ctx, result)
             return undefined
         }
 
@@ -589,6 +603,7 @@ export class Command<
 
     use<NewCommand extends AnyCommand>(
         cmd: NewCommand,
+        ...check: CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>
     ): Command<
         Scope extends 'all' ? NewCommand['~Scope'] : Scope,
         {
@@ -613,6 +628,8 @@ export class Command<
             resolve: Prettify<Singleton['resolve'] & NewCommand['~Singleton']['resolve']>
             options: Prettify<Singleton['options']> & NewCommand['~Singleton']['options']
             arguments: Prettify<Singleton['arguments']> & NewCommand['~Singleton']['arguments']
+            derive: Prettify<Singleton['derive'] & NewCommand['~Singleton']['derive']>
+            store: Prettify<Singleton['store'] & NewCommand['~Singleton']['store']>
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
@@ -623,10 +640,16 @@ export class Command<
         }
         assertSchemaEntries('arguments', this.meta.arguments, [...cmd.meta.arguments])
         assertSchemaEntries('options', this.meta.options, [...cmd.meta.options])
+        for (const key of Reflect.ownKeys(cmd.singleton.decorator)) assertContextKey(key)
+        assertNewKeys(this.singleton.decorator, Object.keys(cmd.singleton.decorator), 'decorator')
+        assertNewKeys(this.singleton.store, Object.keys(cmd.singleton.store), 'state')
+        for (const name of cmd.subcommands.keys()) {
+            if (this.subcommands.has(name)) throw new TypeError(`Duplicate subcommand: ${name}`)
+        }
         // Keep the receiving command’s routing identity and merge extension data.
-        const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions } = this.#metadata
+        const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions, category } = this.#metadata
         const merged = mergeMeta(this.#metadata, cmd.#metadata)
-        Object.assign(merged, { name, pattern, prefix, scope: scope === 'all' ? cmd.meta.scope : scope, scopeHint, description, aliases, usage, permissions })
+        Object.assign(merged, { name, pattern, prefix, scope: scope === 'all' ? cmd.meta.scope : scope, scopeHint, description, aliases, usage, permissions, category: category || cmd.meta.category })
         if (this.#externalMetadata) this.#exactNames = null
         this.#externalMetadata = false
         this.setMetadata(merged)
@@ -637,12 +660,15 @@ export class Command<
         this.mergeSubcommands(cmd.subcommands)
         this.event = mergeHooks(this.event, cmd.event)
         this.markAllHooksDirty()
-        this.singleton = mergeDeep(this.singleton, cmd.singleton)
+        // Keep the receiving store object stable; values are shared by reference, not deep-merged.
+        Object.assign(this.singleton.decorator, cmd.singleton.decorator)
+        Object.assign(this.singleton.store, cmd.singleton.store)
         return this as any
     }
 
     merge<NewCommand extends AnyCommand>(
         cmd: NewCommand,
+        ...check: CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>
     ): Command<
         Scope extends 'all' ? NewCommand['~Scope'] : Scope,
         {
@@ -650,7 +676,7 @@ export class Command<
             name: Metadata['name']
             pattern: Metadata['pattern']
             display: Metadata['display']
-            category: Metadata['category'] & NewCommand['~Metadata']['category']
+            category: Metadata['category'] extends '' ? NewCommand['~Metadata']['category'] : Metadata['category']
             permissions: Metadata['permissions']
             aliases: Metadata['aliases']
             tags: [...Metadata['tags'], ...NewCommand['~Metadata']['tags']]
@@ -663,18 +689,20 @@ export class Command<
             resolve: Prettify<Singleton['resolve'] & NewCommand['~Singleton']['resolve']>
             options: Prettify<Singleton['options']> & NewCommand['~Singleton']['options']
             arguments: Prettify<Singleton['arguments']> & NewCommand['~Singleton']['arguments']
+            derive: Prettify<Singleton['derive'] & NewCommand['~Singleton']['derive']>
+            store: Prettify<Singleton['store'] & NewCommand['~Singleton']['store']>
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
         }
     > {
-        this.use(cmd)
+        this.use(cmd, ...check)
         this.handler.push(...cmd.handler)
         return this as any
     }
 
-    mount<SubCommand extends AnyCommand & ScopeAssignable<Scope, SubCommand['~Scope']>>(
-        input: SubCommand | ((sub: SubCommand) => SubCommand),
+    mount<SubCommand extends AnyCommand>(
+        input: (SubCommand | ((sub: Command<Scope>) => SubCommand)) & ScopeAssignable<Scope, SubCommand['~Scope']>,
     ): Command<
         Scope,
         {
@@ -697,12 +725,14 @@ export class Command<
             resolve: Singleton['resolve']
             options: Singleton['options']
             arguments: Singleton['arguments']
+            derive: Singleton['derive']
+            store: Singleton['store']
             subcommands: Singleton['subcommands'] & {
-                [K in SubCommand['~Metadata']['name']]: SubCommand['~Metadata']
+                [K in SubCommand['~Metadata']['name']]: SubCommand
             }
         }
     > {
-        const result = typeof input === 'function' ? input(new Command() as SubCommand) : input
+        const result = typeof input === 'function' ? input(new Command<Scope>({ scope: this.meta.scope })) : input
         for (let current: AnyCommand | undefined = this; current; current = current.parent) {
             if (current === result) throw new Error('Cannot mount a command onto itself or its descendant')
         }
@@ -710,6 +740,8 @@ export class Command<
         if (!result.handler?.length) throw new Error('Subcommand must have a handler')
         if (!result.meta.name) throw new Error('Subcommand must have a name')
 
+        assertScopeNarrowing(this.meta.scope, result.meta.scope)
+        if (this.subcommands.has(result.meta.name)) throw new TypeError(`Duplicate subcommand: ${result.meta.name}`)
         result.parent = this
         this.subcommands.set(result.meta.name, result)
         this._subcommandsCache = null
@@ -741,12 +773,12 @@ export class Command<
         return this.parent
     }
 
-    getSubcommands(): Singleton['subcommands'] {
+    getSubcommands(): Readonly<Singleton['subcommands']> {
         if (this._subcommandsCache) return this._subcommandsCache
 
-        this._subcommandsCache = Object.fromEntries(
+        this._subcommandsCache = Object.freeze(Object.fromEntries(
             this.subcommands.entries(),
-        ) as Singleton['subcommands']
+        )) as Readonly<Singleton['subcommands']>
         return this._subcommandsCache
     }
 
@@ -921,4 +953,4 @@ export class Command<
     }
 }
 
-export type InferContext<Cmd extends AnyCommand> = Parameters<Cmd['~Metadata']['handler']>[0]
+export type InferContext<Cmd extends AnyCommand> = YabaiContext<Cmd['~Scope'], Cmd['~Metadata'], Cmd['~Singleton']>

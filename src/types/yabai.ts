@@ -127,54 +127,92 @@ export type YabaiMacros = {
   sender: Record<string, () => any>
 }
 
-export type YabaiContextRedirect = (
-  targetCommand: AnyCommand,
-  contextModifications?: Partial<AnyYabaiContext>,
-) => Promise<void>
+/** Redirects accept raw inputs, not replacements for trusted execution context. */
+export type RedirectInput = { text?: string; query?: string; args?: string[] }
+export type YabaiContextRedirect = (targetCommand: AnyCommand, input?: RedirectInput) => Promise<void>
 
-export type AnyYabaiContext = YabaiContext<any>
+export type AnyYabaiContext = YabaiContext<any, any, EmptySingleton> & Record<string, unknown>
 
-// user on Context.conn is already connected so the user field must be required
-export type YabaiWASocket = Prettify<Omit<WASocket, 'user'> & { 
-  user: Contact
-}>
+export type YabaiWASocket = Prettify<Omit<WASocket, 'user'> & { user: Contact }>
 
-export type YabaiContext<
-  K extends YabaiCommandScope = 'all',
-  Metadata extends CommandMetadata<K> = {
-    prefix: any
-    pattern: any
-    name: any
-    display: any
-    category: any
-    permissions: any
-    description: any
-    aliases: any
-    tags: any
-    handler: unknown
-    subcommand: any
-  },
-  Singleton extends SingletonBase = {
-    decorator: {}
-    resolve: {}
-    options: {}
-    arguments: {}
-    subcommands: {}
-  },
-> = Prettify<
+export type EmptySingleton = {
+  decorator: {}
+  derive: {}
+  store: {}
+  resolve: {}
+  options: {}
+  arguments: {}
+  subcommands: {}
+}
+
+export type DefaultContextMetadata = {
+  prefix: any
+  pattern: any
+  name: any
+  display: any
+  category: any
+  permissions: any
+  description: any
+  aliases: any
+  tags: any
+  handler: unknown
+  subcommand: any
+}
+
+/** Context fields available at every stage, including error handling. */
+type ContextBase<K extends YabaiCommandScope, M extends CommandMetadata<K>, S extends SingletonBase> =
   (K extends 'all' ? AnyYabaiMessage : YabaiMessage<Extract<K, YabaiMessageKind>>) &
-    Omit<YabaiCommandMatchResult, 'subcommand'> & {
-      conn: YabaiWASocket
-    } & Singleton['decorator'] &
-    Singleton['resolve'] & {
-      options: Singleton['options']
-      args: Singleton['arguments']
-      subcommands: Singleton['subcommands']
-      command: Command<K, Metadata, Singleton>
-      yabai: Yabai
-      redirect: YabaiContextRedirect
-    }
+  Omit<YabaiCommandMatchResult, 'subcommand' | 'args'> & {
+    conn: YabaiWASocket
+    command: Command<K, M, S>
+    yabai: Yabai
+    redirect: YabaiContextRedirect
+    store: S['store']
+    subcommands: Readonly<S['subcommands']>
+  } & S['decorator']
+
+/** Raw positional tokens remain available alongside named validated arguments. */
+export type YabaiContext<K extends YabaiCommandScope = 'all', M extends CommandMetadata<K> = DefaultContextMetadata, S extends SingletonBase = EmptySingleton> = Prettify<
+  ContextBase<K, M, S> & S['derive'] & S['resolve'] & {
+    options: S['options']
+    args: string[] & S['arguments']
+  }
 >
+
+/** Derive precedes validation and resolution, regardless of declaration order. */
+export type YabaiDeriveContext<K extends YabaiCommandScope = 'all', M extends CommandMetadata<K> = DefaultContextMetadata, S extends SingletonBase = EmptySingleton> = Prettify<
+  ContextBase<K, M, S> & S['derive'] & { options: {}; args: string[] }
+>
+
+/** Errors may occur before validation or any dynamic extension has completed. */
+export type YabaiErrorContext<K extends YabaiCommandScope = 'all', M extends CommandMetadata<K> = DefaultContextMetadata, S extends SingletonBase = EmptySingleton> = Prettify<
+  ContextBase<K, M, S> & Partial<S['derive']> & Partial<S['resolve']> & {
+    options: Partial<S['options']>
+    args: string[] & Partial<S['arguments']>
+  }
+>
+
+/** Names reserved by the message API, execution engine and Object prototype. */
+export type ReservedContextKey = keyof AnyYabaiMessage | keyof YabaiCommandMatchResult |
+  'conn' | 'command' | 'yabai' | 'redirect' | 'store' | 'options' | 'subcommands' | 'result' |
+  '_conn' | '_yabai' | 'constructor' | 'prototype' | '__proto__' | keyof Object
+type KeysOfUnion<T> = T extends unknown ? keyof T : never
+export type ContextKeys<S extends SingletonBase> = KeysOfUnion<S['decorator']> | KeysOfUnion<S['derive']> | KeysOfUnion<S['resolve']>
+export type ContextExtension<R, S extends SingletonBase> = R & Record<
+  (KeysOfUnion<R> & (ReservedContextKey | ContextKeys<S>)) | Exclude<KeysOfUnion<R>, string>, never
+>
+type IsUnion<T, Whole = T> = T extends Whole ? [Whole] extends [T] ? false : true : never
+/** A single key is necessary: registering one of several names cannot guarantee all of them. */
+export type NewFieldName<Name extends string, Existing extends PropertyKey> = Name & (
+  string extends Name ? never : true extends IsUnion<Name> ? never : Name extends '' | Existing ? never : unknown
+)
+
+export type CompositionCheck<A extends SingletonBase, B extends SingletonBase, Parent, Child> =
+  [Parent] extends ['all'] ? CompositionFields<A, B> : [Child] extends ['all' | Parent] ? CompositionFields<A, B> : [never]
+type CompositionFields<A extends SingletonBase, B extends SingletonBase> =
+  Extract<ContextKeys<A>, ContextKeys<B>> | Extract<keyof A['store'], keyof B['store']> |
+  Extract<keyof A['options'], keyof B['options']> | Extract<keyof A['arguments'], keyof B['arguments']> |
+  Extract<keyof A['subcommands'], keyof B['subcommands']> extends never ? [] : [never]
 
 export type YabaiContextAfter<
   K extends YabaiCommandScope = 'all',
@@ -193,6 +231,8 @@ export type YabaiContextAfter<
   },
   Singleton extends SingletonBase = {
     decorator: {}
+    derive: {}
+    store: {}
     resolve: {}
     options: {}
     arguments: {}
@@ -200,7 +240,7 @@ export type YabaiContextAfter<
   },
   CurrentCommand extends AnyCommand = AnyCommand,
 > = YabaiContext<K, Metadata, Singleton> & {
-  result: unknown
+  result: unknown[]
 }
 
 export type YabaiCommandAfterHandler<
@@ -220,6 +260,8 @@ export type YabaiCommandAfterHandler<
   },
   Singleton extends SingletonBase = {
     decorator: {}
+    derive: {}
+    store: {}
     resolve: {}
     options: {}
     arguments: {}
@@ -245,6 +287,8 @@ export type YabaiCommandHandler<
   },
   Singleton extends SingletonBase = {
     decorator: {}
+    derive: {}
+    store: {}
     resolve: {}
     options: {}
     arguments: {}
@@ -256,8 +300,10 @@ export type YabaiCommandHandler<
 
 export type YabaiCommandOnError<
   S extends YabaiCommandScope = 'all',
-  Err extends unknown = Error,
-> = (ctx: YabaiContext<S>, err: Err) => MaybePromise<any>
+  Err = Error,
+  M extends CommandMetadata<S> = DefaultContextMetadata,
+  State extends SingletonBase = EmptySingleton,
+> = (ctx: YabaiErrorContext<S, M, State>, err: Err) => MaybePromise<any>
 
 export type YabaiRole<S extends YabaiCommandScope = 'all'> = S extends 'group'
   ? 'owner' | 'admin'
@@ -347,7 +393,7 @@ export interface HookStore {
 }
 
 export type YabaiCommandHears<Scope extends YabaiCommandScope = any> = (
-  ctx: YabaiMessage<Scope extends 'all' ? any : Scope>,
+  ctx: Scope extends 'all' ? AnyYabaiMessage : YabaiMessage<Extract<Scope, YabaiMessageKind>>,
 ) => MaybePromise<any>
 
 export interface HookContainer<T extends Function = Function> {
@@ -381,6 +427,8 @@ export type CommandMetadata<Scope extends YabaiCommandScope> = Prettify<
 
 export type SingletonBase = {
   decorator: Record<string, unknown>
+  derive: Record<string, unknown>
+  store: Record<string, unknown>
   resolve: Record<string, unknown>
   options: Record<string, unknown>
   arguments: Record<string, unknown>

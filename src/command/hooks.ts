@@ -1,4 +1,5 @@
 import type { AnyYabaiContext, HookContainer, HookStore, MaybeArray } from '../types/index.js'
+import { extendContext } from './context-fields.js'
 import { isPlainObject, normalizeArray } from '../utils/index.js'
 
 
@@ -22,28 +23,22 @@ export function createHookContainers(
  */
 export function mergeHookResult(
   context: AnyYabaiContext,
-  result: Record<string, unknown>,
+  result: unknown,
   subType: HookContainer['subType'],
 ): void {
   switch (subType) {
     case 'resolve': {
-      for (const key in result) {
-        const value = result[key]
-        const existing = (context as Record<string, unknown>)[key]
-        if (isPlainObject(value) && isPlainObject(existing)) {
-          Object.assign(existing as object, value)
-        } else {
-          Object.assign(context, { [key]: value })
-        }
-      }
+      extendContext(context, result)
       break
     }
     case 'options': {
+      if (!isPlainObject(result)) return
       if (!context.options) context.options = {}
       Object.assign(context.options, result.options)
       break
     }
     case 'arguments': {
+      if (!isPlainObject(result)) return
       if (!context.args) context.args = []
       Object.assign(context.args, result.args)
       break

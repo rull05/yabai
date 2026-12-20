@@ -1,3 +1,4 @@
+import { extendContext } from './context-fields.js'
 import type { WASocket } from 'baileys'
 import type { Yabai } from '../yabai/yabai.js'
 import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, YabaiCommandMatchResult, YabaiContextRedirect } from '../types/index.js'
@@ -16,7 +17,7 @@ export function buildContext(
     conn: WASocket,
     redirect: YabaiContextRedirect,
 ): AnyYabaiContext {
-    return Object.assign(msg, match, {
+    const context = Object.assign(msg, match, {
         conn,
         command: target,
         yabai,
@@ -24,7 +25,9 @@ export function buildContext(
         store: target.store,
         options: {},
         subcommands: target.getSubcommands(),
-    }, target.decorator) as unknown as AnyYabaiContext
+    })
+    extendContext(context, target.decorator)
+    return context as unknown as AnyYabaiContext
 }
 
 export function createRedirectFunction(
@@ -36,6 +39,16 @@ export function createRedirectFunction(
 ): YabaiContextRedirect {
     return async (targetCommand, modifications = {}) => {
         if (!access.acceptsScope(targetCommand, msg.kind)) return
+        for (const key of Object.keys(modifications)) {
+            if (key !== 'text' && key !== 'query' && key !== 'args') throw new TypeError(`Invalid redirect input: ${key}`)
+        }
+        if (modifications.text !== undefined && typeof modifications.text !== 'string' ||
+            modifications.query !== undefined && typeof modifications.query !== 'string' ||
+            modifications.args !== undefined && (!Array.isArray(modifications.args) || modifications.args.some(arg => typeof arg !== 'string'))) {
+            throw new TypeError('Redirect input must contain text, query or string tokens')
+        }
+        const query = modifications.query ?? (modifications.args ? modifications.args.join(' ') : cmdMatch.query)
+        const args = modifications.args ?? (modifications.query !== undefined ? query.trim().split(/\s+/).filter(Boolean) : cmdMatch.args)
         const redirectMatch: YabaiCommandMatchResult = {
             used: {
                 prefix: cmdMatch.used.prefix,
@@ -44,24 +57,13 @@ export function createRedirectFunction(
                 parent: cmdMatch.used.parent,
             },
             match: [targetCommand.meta.name] as RegExpExecArray,
-            args: modifications.args ?? cmdMatch.args,
-            query: modifications.query ?? cmdMatch.query,
+            args: [...args],
+            query,
             subcommand: undefined,
         }
 
-        const filteredMods = Object.fromEntries(
-            Object.entries(modifications).filter(
-                ([key]) => !['args', 'query', 'match', 'used', 'subcommand'].includes(key),
-            ),
-        )
-
-        const newMessage = msg.clone({
-            text: modifications.text ?? msg.text,
-            ...filteredMods,
-        })
-
+        const newMessage = msg.clone({ text: modifications.text ?? msg.text })
         const redirectCtx = access.buildContext(targetCommand, yabai, newMessage, redirectMatch, conn)
-        Object.assign(redirectCtx, modifications)
 
         await targetCommand.runCommand(targetCommand, redirectCtx as AnyYabaiContext)
     }
