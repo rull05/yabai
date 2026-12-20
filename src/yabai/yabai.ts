@@ -44,12 +44,12 @@ export class Yabai extends EventEmitter {
     this.authState = config.auth
     this.config = { prefix: EMPTY_STRING }
     this.logger = P({ level: 'info' })
-    this.baileys = config.baileys ? config.baileys(this) : buildAdapter(this)
     this.caches = {
       groups: new NodeCache({ stdTTL: 0, useClones: false }),
     }
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
+    this.baileys = config.baileys ? config.baileys(this) : buildAdapter(this)
   }
 
   get commands(): Map<string, CommandEntry> {
@@ -90,11 +90,11 @@ export class Yabai extends EventEmitter {
   }
 
   async run(cb?: BaileysConnectedCallback): Promise<void> {
-    this.baileys.connect(cb)
+    await this.baileys.connect(cb)
   }
 
   async stop(err?: Error): Promise<void> {
-    this.baileys.disconnect(err)
+    await this.baileys.disconnect(err)
   }
 
   on<K extends keyof YabaiEventMap>(
@@ -157,9 +157,13 @@ export class Yabai extends EventEmitter {
       const prefix = this.config.prefix
 
       await Promise.all(
-        Array.from(this.commands.values(), ({ cmd }) =>
-          cmd.handle(this, msg.clone() as AnyYabaiMessage, conn, prefix),
-        ),
+        Array.from(this.commands.values(), async ({ cmd }) => {
+          try {
+            await cmd.handle(this, msg.clone() as AnyYabaiMessage, conn, prefix)
+          } catch (err) {
+            this.logger.error({ err, command: cmd.meta.name }, 'Failed to dispatch command')
+          }
+        }),
       )
     } catch (err) {
       this.logger.error({ err, jid: message.key?.remoteJid }, 'Failed to handle incoming message')

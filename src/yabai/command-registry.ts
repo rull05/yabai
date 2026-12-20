@@ -3,7 +3,6 @@ import path from 'node:path'
 
 import { Command } from '../command/command.js'
 import type { AnyCommand, MaybePromise, Logger } from '../types/index.js'
-import { isPlainObject } from '../utils/index.js'
 import { pathToFileURL } from 'node:url'
 
 
@@ -14,26 +13,44 @@ export type CommandEntry = { cmd: AnyCommand; filepath?: string }
 export class CommandRegistry {
   readonly commands = new Map<string, CommandEntry>()
 
-  #filepathToName = new Map<string, string>()
+  #filepathToNames = new Map<string, Set<string>>()
+  #revision = 0
 
   constructor(private readonly logger: Logger) {}
 
   register(cmd: AnyCommand, filepath?: string): void {
     if (!cmd.meta.name) throw new Error('Command must have a name')
-    this.logger.info(`Registering command ${cmd.meta.name}`)
-    this.commands.set(cmd.meta.name, { cmd, filepath })
-    if (filepath) this.#filepathToName.set(filepath, cmd.meta.name)
+    filepath = filepath ? path.resolve(filepath) : undefined
+    const name = cmd.meta.name
+    const previous = this.commands.get(name)
+    if (previous?.filepath) {
+      const names = this.#filepathToNames.get(previous.filepath)
+      names?.delete(name)
+      if (!names?.size) this.#filepathToNames.delete(previous.filepath)
+    }
+    this.logger.info(`Registering command ${name}`)
+    this.commands.set(name, { cmd, filepath })
+    if (filepath) {
+      const names = this.#filepathToNames.get(filepath) ?? new Set<string>()
+      names.add(name)
+      this.#filepathToNames.set(filepath, names)
+    }
   }
 
   removeCommand(filepath: string): boolean {
-    const name = this.#filepathToName.get(filepath)
-    if (name && this.commands.delete(name)) {
-      this.#filepathToName.delete(filepath)
-      this.logger.info(`Command ${filepath} removed`)
-      return true
+    filepath = path.resolve(filepath)
+    const names = this.#filepathToNames.get(filepath)
+    let removed = false
+    for (const name of names ?? []) {
+      if (this.commands.get(name)?.filepath === filepath) {
+        this.commands.delete(name)
+        removed = true
+      }
     }
-    this.logger.warn(`Command ${filepath} not found`)
-    return false
+    this.#filepathToNames.delete(filepath)
+    if (removed) this.logger.info(`Command ${filepath} removed`)
+    else this.logger.warn(`Command ${filepath} not found`)
+    return removed
   }
 
   async loadCommand(
@@ -41,30 +58,24 @@ export class CommandRegistry {
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<void> {
     filepath = path.resolve(filepath)
-    // If a previous load of this file registered under a different
-    // command name (the file was edited to rename the command), evict
-    // the stale entry - otherwise a rename across a hot-reload leaves an
-    // orphaned copy sitting under the old name forever.
-    const previousName = this.#filepathToName.get(filepath)
-
-    const registerAndCallback = async (cmd: AnyCommand) => {
-      if (cb) await cb(cmd as Command)
-      if (previousName && previousName !== cmd.meta.name) {
-        this.commands.delete(previousName)
-      }
-      this.register(cmd, filepath)
-    }
-
     const url = pathToFileURL(filepath)
-    url.searchParams.set('update', String(Date.now()))
+    url.searchParams.set('update', `${Date.now()}-${++this.#revision}`)
     const mod = await import(url.href)
-    if (mod.default instanceof Command) await registerAndCallback(mod.default)
-    else if (mod instanceof Command) await registerAndCallback(mod)
-    else if (isPlainObject(mod)) {
-      for (const value of Object.values(mod)) {
-        if (value instanceof Command) await registerAndCallback(value as AnyCommand)
-      }
+    const candidates = new Set<AnyCommand>()
+    for (const value of Object.values(mod)) {
+      if (value instanceof Command) candidates.add(value as AnyCommand)
     }
+
+    // Validate all exports before replacing the old registration.
+    const next = new Map<string, AnyCommand>()
+    for (const candidate of candidates) {
+      const cmd = (cb ? await cb(candidate as Command) : undefined) ?? candidate
+      if (!(cmd instanceof Command) || !cmd.meta.name) throw new Error('Command must have a name')
+      if (next.has(cmd.meta.name)) throw new Error(`Duplicate command name: ${cmd.meta.name}`)
+      next.set(cmd.meta.name, cmd)
+    }
+    if (this.#filepathToNames.has(filepath)) this.removeCommand(filepath)
+    for (const cmd of next.values()) this.register(cmd, filepath)
   }
 
   async reloadCommand(

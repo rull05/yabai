@@ -80,7 +80,7 @@ async function buildMediaResponse(
 }
 
 export function isResponse(obj: unknown): obj is AnyMessageContent {
-  return isPlainObject(obj) && 'isResponse' in obj
+  return isPlainObject(obj) && obj.isResponse === true
 }
 
 export async function response(
