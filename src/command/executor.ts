@@ -5,17 +5,19 @@ import { resetValidation } from './validation.js'
 import { ExecutionError, isExecutionControl, skip, stop, type ExecutionControl, type ExecutionStage, type ExecutionOutcome, type Guard, type PolicyContext } from './control.js'
 import { admitPolicies, type RatePolicy } from './policy.js'
 import { sendCommandResponse } from './response.js'
+import { wrapActions, type ActionWrapper } from './wrapper.js'
 
-type ExecutionAccess = {
+export type ExecutionAccess = {
     getHooks<E extends keyof HookStore>(event: E): HookStore[E] | undefined
     respond(context: AnyYabaiContext, result: unknown): Promise<void>
+    wrappers: readonly ActionWrapper[]
     earlyGuards: readonly Guard<PolicyContext>[]
     resolvedGuards: readonly Guard<AnyYabaiContext>[]
     policies: readonly RatePolicy[]
     finalizers: readonly ((context: AnyYabaiContext, outcome: ExecutionOutcome) => MaybePromise<void>)[]
 }
 
-function normalizeError(error: unknown): Error {
+export function normalizeError(error: unknown): Error {
     if (error instanceof Error) return error
     try { return new Error(String(error)) } catch { return new Error('Non-Error value thrown', { cause: error }) }
 }
@@ -32,7 +34,7 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
     const before = [...(access.getHooks('beforeHandle') ?? [])]
     const after = [...(access.getHooks('afterHandle') ?? [])]
     const errors = [...(access.getHooks('error') ?? [])]
-    const handlers = [...(target.handler ?? [])]
+    const handlers = wrapActions([...(target.handler ?? [])], access.wrappers)
     try {
         resetValidation(context)
         if (access.earlyGuards.length) {
@@ -105,7 +107,7 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
     }
 }
 
-async function checkGuard<C>(guard: Guard<C>, context: C): Promise<ExecutionControl | undefined> {
+export async function checkGuard<C>(guard: Guard<C>, context: C): Promise<ExecutionControl | undefined> {
     const result = await guard(context)
     if (result === true) return
     if (result === false) return skip()
@@ -126,7 +128,7 @@ export async function processHearsHooks(message: AnyYabaiMessage, hooks: HookSto
     return false
 }
 
-async function runBeforeHook({ fn, subType }: HookStore['beforeHandle'][number], context: AnyYabaiContext): Promise<ExecutionControl | undefined> {
+export async function runBeforeHook({ fn, subType }: HookStore['beforeHandle'][number], context: AnyYabaiContext): Promise<ExecutionControl | undefined> {
     const result = await fn(context)
     if (isExecutionControl(result)) return result
     if (!subType) {

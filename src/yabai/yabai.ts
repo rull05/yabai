@@ -24,6 +24,7 @@ import {
 import { mergeDeep } from '../utils/index.js'
 
 import type { Command } from '../command/command.js'
+import type { ExecutionMode } from '../command/compiler.js'
 import { buildAdapter } from '../baileys/adapter.js'
 import { EMPTY_STRING } from '../constants.js'
 import { YabaiMessage } from '../message/message.js'
@@ -52,6 +53,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public readonly baileys: BaileysConnection
   public readonly authState: MaybePromise<AuthState>
 
+  #executionMode: ExecutionMode = 'dynamic'
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
@@ -134,14 +136,41 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   get pluginNames(): readonly string[] { return this.#application?.pluginNames ?? Object.freeze([]) }
   get applicationPhase(): ApplicationPhase { return this.#application?.phase ?? 'standalone' }
 
+  get executionMode(): ExecutionMode { return this.#executionMode }
+
+  /** Select the reference interpreter or closure compiler. Changes affect subsequent dispatches. */
+  useExecutionMode(mode: ExecutionMode): this {
+    if (mode !== 'dynamic' && mode !== 'compiled') throw new TypeError('Invalid execution mode')
+    this.#executionMode = mode
+    if (mode === 'compiled') this.warmExecutionPlans(this.#registry)
+    return this
+  }
+
+  /** Enable compilation; async plugin declarations are compiled during prepare/run. */
+  compile(): this { return this.useExecutionMode('compiled') }
+
+  private warmExecutionPlans(registry: CommandRegistry): void {
+    const seen = new Set<AnyCommand>()
+    const pending = [...registry.commands.values()].map(entry => entry.cmd)
+    while (pending.length) {
+      const command = pending.pop()!
+      if (seen.has(command)) continue
+      seen.add(command)
+      command.getExecutionPlanInfo()
+      for (const child of Object.values(command.getSubcommands()) as AnyCommand[]) pending.push(child)
+    }
+  }
+
   private publish(commands: readonly AnyCommand[]): void {
     const registry = new CommandRegistry(this.logger)
     for (const command of commands) registry.register(command)
+    if (this.#executionMode === 'compiled') this.warmExecutionPlans(registry)
     this.#registry = registry
   }
 
   async prepare(): Promise<this> {
     if (this.#application) await this.#application.prepare(commands => this.publish(commands))
+    else if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry)
     return this
   }
 
@@ -174,7 +203,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   async run(cb?: BaileysConnectedCallback): Promise<void> {
-    if (!this.#application) { this.assertStandalone(); await this.baileys.connect(cb); return }
+    if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await this.baileys.connect(cb); return }
     await this.#application.run(commands => this.publish(commands), {
       connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
     })

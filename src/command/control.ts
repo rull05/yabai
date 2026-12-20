@@ -21,7 +21,7 @@ export function isExecutionControl(value: unknown): value is ExecutionControl {
     return typeof value === 'object' && value !== null && (value as ExecutionControl)[CONTROL] === true
 }
 
-export type ExecutionErrorCode = 'INVALID_GUARD' | 'REDIRECT_CYCLE' | 'REDIRECT_DEPTH' | 'INVALID_POLICY' | 'POLICY_CAPACITY' | 'POLICY_IDENTITY'
+export type ExecutionErrorCode = 'INVALID_WRAPPER' | 'INVALID_GUARD' | 'REDIRECT_CYCLE' | 'REDIRECT_DEPTH' | 'INVALID_POLICY' | 'POLICY_CAPACITY' | 'POLICY_IDENTITY'
 export class ExecutionError extends Error {
     constructor(public readonly code: ExecutionErrorCode, message: string) {
         super(message)

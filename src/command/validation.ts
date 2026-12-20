@@ -1,12 +1,53 @@
 import { isYabaiOption, validateOption, validateOptionAsync, ValidationError } from '../options.js'
 import type { CommandMetadata, Option, SingletonBase, ValidationIssue, YabaiCommandScope, YabaiContext } from '../types/index.js'
-import { bindArguments, parseFlags, type ParserPolicy } from '../utils/flags.js'
+import { bindArguments, parseFlags, compileFlagParser, type ParserPolicy } from '../utils/flags.js'
 import type { SyntaxIssue } from '../utils/lexer.js'
 
 const parsedInput = new WeakMap<object, { parsed: ReturnType<typeof parseFlags>; bound: ReturnType<typeof bindArguments> }>()
 
-export function resetValidation(context: object): void {
+const compiledContexts = new WeakSet<object>()
+type ParserMetadata = { arguments: Map<string, Option>; options: Map<string, Option>; parserPolicy?: ParserPolicy }
+type ParserSnapshot = { args: [string, Option][]; flags: [string, Option][]; policy?: ParserPolicy; parse: ReturnType<typeof compileFlagParser> }
+const parserPlans = new WeakMap<object, ParserSnapshot>()
+
+export function resetValidation(context: object, compiled = false): void {
     parsedInput.delete(context)
+    if (compiled) compiledContexts.add(context)
+    else compiledContexts.delete(context)
+}
+
+function sameEntries(map: Map<string, Option>, entries: [string, Option][]): boolean {
+    if (map.size !== entries.length) return false
+    let i = 0
+    for (const [key, value] of map) {
+        if (key !== entries[i][0] || value !== entries[i++][1]) return false
+    }
+    return true
+}
+
+function stableSchema(schema: Option): boolean {
+    // Cache only immutable data properties, never mutable/custom accessor-backed metadata.
+    const type = Object.getOwnPropertyDescriptor(schema, 'type')
+    const meta = Object.getOwnPropertyDescriptor(schema, 'meta')
+    const alias = meta && 'value' in meta && Object.getOwnPropertyDescriptor(meta.value, 'alias')
+    return !!type && 'value' in type && !!meta && 'value' in meta && Object.isFrozen(schema) && Object.isFrozen(meta.value) && (!alias || 'value' in alias) && (!('alias' in meta.value) || !!alias)
+}
+
+function parseInput(ctx: { query: string; command: { meta: ParserMetadata } }, meta: ParserMetadata) {
+    const { options, arguments: args, parserPolicy } = meta
+    if (compiledContexts.has(ctx)) {
+        let plan = parserPlans.get(ctx.command)
+        if (plan && plan.policy === parserPolicy && sameEntries(options, plan.flags) && sameEntries(args, plan.args)) return plan.parse(ctx.query)
+        const flags = [...options], argumentsList = [...args]
+        const policyStable = !parserPolicy || (Object.isFrozen(parserPolicy) && Object.getPrototypeOf(parserPolicy) === null && Object.values(Object.getOwnPropertyDescriptors(parserPolicy)).every(d => 'value' in d))
+        if (policyStable && flags.every(([, schema]) => stableSchema(schema)) && argumentsList.every(([, schema]) => stableSchema(schema))) {
+            plan = { flags, args: argumentsList, policy: parserPolicy, parse: compileFlagParser(Object.fromEntries(flags), Object.fromEntries(argumentsList), parserPolicy) }
+            parserPlans.set(ctx.command, plan)
+            return plan.parse(ctx.query)
+        }
+        parserPlans.delete(ctx.command)
+    }
+    return parseFlags(ctx.query, Object.fromEntries(options), Object.fromEntries(args), parserPolicy)
 }
 
 function syntaxIssues(issues: readonly SyntaxIssue[]): ValidationIssue[] {
@@ -18,7 +59,7 @@ function getParsedInput(ctx: { query: string; args: string[]; command: { meta: {
     let input = parsedInput.get(ctx)
     if (!input) {
         const { options, arguments: args, parserPolicy } = ctx.command.meta
-        const parsed = parseFlags(ctx.query, Object.fromEntries(options), Object.fromEntries(args), parserPolicy)
+        const parsed = parseInput(ctx, ctx.command.meta)
         assertValid(syntaxIssues(parsed.issues))
         const bound = bindArguments(parsed, args, parserPolicy?.rejectExtraArguments)
         assertValid(syntaxIssues(bound.issues))

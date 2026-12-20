@@ -37,23 +37,39 @@ export interface ParsedFlags {
 const flagLike = (token: CommandToken) => !token.literal && token.value.startsWith('-') && token.value.length > 1 && !NUMBER.test(token.value)
 const own = (defs: Record<string, Option>, key: string) => Object.hasOwn(defs, key) && !UNSAFE_KEYS.has(key) ? defs[key] : undefined
 
+function prepareAliases(flagDefinitions: Record<string, Option>) {
+    const aliasMap = new Map<string, string>()
+    const duplicates: string[] = []
+    for (const [name, def] of Object.entries(flagDefinitions)) {
+        const alias = def.meta.alias
+        if (alias && alias !== name) {
+            if (aliasMap.has(alias) || Object.hasOwn(flagDefinitions, alias)) duplicates.push(alias)
+            else aliasMap.set(alias, name)
+        }
+    }
+    return { aliasMap, duplicates }
+}
+
 /** Parse declared flags independently of validation. Repeated scalars use the last value; arrays accumulate. */
 export function parseFlags(query: string, flagDefinitions: Record<string, Option>, argumentDefinitions: Record<string, Option> = {}, policy: ParserPolicy = {}): ParsedFlags {
+    return parsePrepared(query, flagDefinitions, argumentDefinitions, policy, prepareAliases(flagDefinitions))
+}
+
+/** @internal The caller must check the schema snapshot before reuse. */
+export function compileFlagParser(flagDefinitions: Record<string, Option>, argumentDefinitions: Record<string, Option>, policy: ParserPolicy = {}): (query: string) => ParsedFlags {
+    const aliases = prepareAliases(flagDefinitions)
+    return query => parsePrepared(query, flagDefinitions, argumentDefinitions, policy, aliases)
+}
+
+function parsePrepared(query: string, flagDefinitions: Record<string, Option>, argumentDefinitions: Record<string, Option>, policy: ParserPolicy, { aliasMap, duplicates }: ReturnType<typeof prepareAliases>): ParsedFlags {
     const { tokens, issues } = lexCommand(query)
     const flags: Record<string, FlagValue> = Object.create(null)
     const named: Record<string, FlagValue> = Object.create(null)
     const restTokens: CommandToken[] = []
-    const aliasMap = new Map<string, string>()
     const error = (message: string, token?: CommandToken, field?: string, named = false) => {
         if (issues.length < 256) issues.push({ code: named ? 'argument' : 'flag', message, start: token?.start ?? 0, end: token?.end ?? 0, ...(field ? { path: [named ? 'args' : 'options', field] } : {}) })
     }
-    for (const [name, def] of Object.entries(flagDefinitions)) {
-        const alias = def.meta.alias
-        if (alias && alias !== name) {
-            if (aliasMap.has(alias) || Object.hasOwn(flagDefinitions, alias)) error(`Duplicate flag alias: ${alias}`)
-            else aliasMap.set(alias, name)
-        }
-    }
+    for (const alias of duplicates) error(`Duplicate flag alias: ${alias}`)
     const resolve = (key: string) => aliasMap.get(key) ?? key
     const read = (def: Option, name: string, i: number, inline: string | undefined, token: CommandToken, implicit = false, named = false): [FlagValue | undefined, number] => {
         if (def.type === 'array') {
