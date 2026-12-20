@@ -1,108 +1,136 @@
-import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, HookStore } from '../types/index.js'
+import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, HookStore, MaybePromise } from '../types/index.js'
 import { isPlainObject } from '../utils/index.js'
-import { mergeHookResult } from './hooks.js'
+import { mergeHookResult, PRIORITY } from './hooks.js'
 import { resetValidation } from './validation.js'
+import { ExecutionError, isExecutionControl, skip, stop, type ExecutionControl, type ExecutionStage, type ExecutionOutcome, type Guard, type PolicyContext } from './control.js'
+import { admitPolicies, type RatePolicy } from './policy.js'
+import { sendCommandResponse } from './response.js'
 
 type ExecutionAccess = {
     getHooks<E extends keyof HookStore>(event: E): HookStore[E] | undefined
     respond(context: AnyYabaiContext, result: unknown): Promise<void>
+    earlyGuards: readonly Guard<PolicyContext>[]
+    resolvedGuards: readonly Guard<AnyYabaiContext>[]
+    policies: readonly RatePolicy[]
+    finalizers: readonly ((context: AnyYabaiContext, outcome: ExecutionOutcome) => MaybePromise<void>)[]
 }
 
-/** Run a matched command. Scope is checked by Command.runCommand before entering. */
+function normalizeError(error: unknown): Error {
+    if (error instanceof Error) return error
+    try { return new Error(String(error)) } catch { return new Error('Non-Error value thrown', { cause: error }) }
+}
+
+/** Dynamic reference engine. Security stages cannot be reordered by hook priorities. */
 export async function executeCommand(target: AnyCommand, context: AnyYabaiContext, access: ExecutionAccess): Promise<void> {
+    let stage: ExecutionStage = 'guard'
+    let outcome: ExecutionOutcome | undefined
+    const finishControl = async (control: ExecutionControl) => {
+        if (control.kind === 'stop' && control.response !== undefined) await access.respond(context, control.response)
+        outcome = Object.freeze({ kind: control.kind === 'stop' ? 'stopped' : 'skipped', stage })
+    }
+    // Snapshot registrations for this execution; changes apply to subsequent executions.
+    const before = [...(access.getHooks('beforeHandle') ?? [])]
+    const after = [...(access.getHooks('afterHandle') ?? [])]
+    const errors = [...(access.getHooks('error') ?? [])]
+    const handlers = [...(target.handler ?? [])]
     try {
         resetValidation(context)
-        if (await runBeforeHooks(access, context)) return
-        const results = await runHandlers(target, access, context)
-        await runAfterHooks(access, context, results)
+        if (access.earlyGuards.length) {
+            const policyContext = Object.freeze({ kind: context.kind, sender: context.sender, chat: context.chat, key: context.key, text: context.text }) as PolicyContext
+            for (const guard of access.earlyGuards) {
+                const result = await checkGuard(guard, policyContext)
+                if (result) { await finishControl(result); return }
+            }
+        }
+        stage = 'prepare'
+        for (const hook of before) {
+            if (hook.priority >= PRIORITY.BEFORE_ACTION) continue
+            stage = hook.subType === 'arguments' || hook.subType === 'options' ? 'validation' : hook.subType === 'resolve' ? 'resolve' : hook.priority === PRIORITY.DERIVE ? 'derive' : 'prepare'
+            const result = await runBeforeHook(hook, context)
+            if (result) { await finishControl(result); return }
+        }
+        stage = 'authorize'
+        for (const guard of access.resolvedGuards) {
+            const result = await checkGuard(guard, context)
+            if (result) { await finishControl(result); return }
+        }
+        stage = 'rateLimit'
+        const rejected = admitPolicies(access.policies, context)
+        if (rejected) { await finishControl(rejected); return }
+        stage = 'beforeAction'
+        for (const hook of before) {
+            if (hook.priority < PRIORITY.BEFORE_ACTION) continue
+            const result = await runBeforeHook(hook, context)
+            if (result) { await finishControl(result); return }
+        }
+        stage = 'action'
+        if (!handlers.length) context.conn?.logger?.warn({ command: target.meta.name || '(unnamed)' }, 'command matched but has no handler')
+        const results: unknown[] = []
+        for (const handler of handlers) {
+            const result = await handler(context)
+            if (isExecutionControl(result)) { await finishControl(result); return }
+            await access.respond(context, result)
+            results.push(result)
+        }
+        stage = 'afterAction'
+        if (after.length) {
+            const ctxWithResult = Object.assign(context, { result: results })
+            for (const { fn } of after) {
+                const result = await fn(ctxWithResult)
+                if (isExecutionControl(result)) { await finishControl(result); return }
+                await access.respond(context, result)
+            }
+        }
+        outcome = Object.freeze({ kind: 'completed', results: Object.freeze([...results]) })
     } catch (err) {
-        await handleError(target, access, context, err)
+        const error = normalizeError(err)
+        outcome = Object.freeze({ kind: 'failed', stage, error })
+        if (errors.length) {
+            for (const { fn } of errors) {
+                const result = await fn(context, error)
+                if (isExecutionControl(result)) {
+                    if (result.kind === 'stop' && result.response !== undefined) await access.respond(context, result.response)
+                    break
+                }
+                await access.respond(context, result)
+            }
+        } else context.conn?.logger?.error({ err: error, command: target.meta.name || '(unnamed)' }, 'unhandled command error')
+    } finally {
+        // Cleanup is LIFO, including when an error hook itself throws. Never skip later cleanup.
+        const failures: unknown[] = []
+        for (const finalize of [...access.finalizers].reverse()) {
+            try { await finalize(context, outcome!) } catch (err) { failures.push(err) }
+        }
+        if (failures.length) context.conn?.logger?.error({ err: new AggregateError(failures, 'Command finalization failed'), command: target.meta.name }, 'command finalization failed')
     }
+}
+
+async function checkGuard<C>(guard: Guard<C>, context: C): Promise<ExecutionControl | undefined> {
+    const result = await guard(context)
+    if (result === true) return
+    if (result === false) return skip()
+    if (isExecutionControl(result)) return result
+    throw new ExecutionError('INVALID_GUARD', 'Guard must return true, false, stop() or skip()')
 }
 
 export async function processHearsHooks(message: AnyYabaiMessage, hooks: HookStore['hears'] | undefined): Promise<boolean> {
     if (!hooks) return false
-
     for (const { fn } of hooks) {
-        if (await fn(message)) return true
+        const result = await fn(message)
+        if (isExecutionControl(result)) {
+            if (result.kind === 'stop' && result.response !== undefined) await sendCommandResponse(message as unknown as AnyYabaiContext, result.response)
+            return true
+        }
+        if (result) return true
     }
     return false
 }
 
-async function runBeforeHooks(access: ExecutionAccess, context: AnyYabaiContext): Promise<boolean> {
-    const hooks = access.getHooks('beforeHandle')
-    if (!hooks) return false
-
-    for (const { fn, subType } of hooks) {
-        const result = await fn(context)
-
-        if (!subType) {
-            if (result) {
-                await access.respond(context, result)
-                return true
-            }
-            continue
-        }
-
-        if (subType === 'resolve' || isPlainObject(result)) {
-            mergeHookResult(context, result, subType)
-        }
-    }
-    return false
-}
-
-async function runHandlers(target: AnyCommand, access: ExecutionAccess, context: AnyYabaiContext): Promise<unknown[]> {
-    const handlers = target.handler
-    if (!handlers?.length) {
-        context.conn?.logger?.warn(
-            { command: target.meta.name || '(unnamed)' },
-            'command matched but has no handler',
-        )
-        return []
-    }
-
-    const results: unknown[] = []
-    for (const handler of handlers) {
-        const result = await handler(context)
-        await access.respond(context, result)
-        results.push(result)
-    }
-    return results
-}
-
-async function runAfterHooks(
-    access: ExecutionAccess,
-    context: AnyYabaiContext,
-    results: unknown[],
-): Promise<void> {
-    const hooks = access.getHooks('afterHandle')
-    if (!hooks) return
-
-    const ctxWithResult = Object.assign(context, { result: results })
-    for (const { fn } of hooks) {
-        const afterResult = await fn(ctxWithResult)
-        await access.respond(context, afterResult)
-    }
-}
-
-async function handleError(
-    target: AnyCommand,
-    access: ExecutionAccess,
-    context: AnyYabaiContext,
-    err: unknown,
-): Promise<void> {
-    const error = err instanceof Error ? err : new Error(String(err))
-    const handlers = access.getHooks('error')
-
-    if (handlers?.length) {
-        for (const { fn } of handlers) {
-            const result = await fn(context, error)
-            await access.respond(context, result)
-        }
-    } else {
-        context.conn?.logger?.error(
-            { err: error, command: target.meta.name || '(unnamed)' },
-            'unhandled command error',
-        )
-    }
+async function runBeforeHook({ fn, subType }: HookStore['beforeHandle'][number], context: AnyYabaiContext): Promise<ExecutionControl | undefined> {
+    const result = await fn(context)
+    if (isExecutionControl(result)) return result
+    if (!subType) {
+        // Preserve legacy truthy before-hook cancellation. New guards are strict.
+        if (result) return stop(result)
+    } else if (subType === 'resolve' || isPlainObject(result)) mergeHookResult(context, result, subType)
 }

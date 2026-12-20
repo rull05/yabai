@@ -13,6 +13,8 @@ import type {
     NewFieldName,
     ReservedContextKey,
     YabaiDeriveContext,
+    YabaiErrorContext,
+    MaybePromise,
     YabaiCommandAfterHandler,
     CommandMetadata,
     HookContainer,
@@ -46,8 +48,10 @@ import type { PrefixCache } from './prefix.js'
 import { sendCommandResponse } from './response.js'
 import type { RuntimeMetadata } from './metadata.js'
 import { matchCommand } from './matcher.js'
-import { buildContext, createRedirectFunction } from './context.js'
+import { buildContext, createRedirectFunction, redirectPath } from './context.js'
 import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } from './context-fields.js'
+import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
+import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
 import { executeCommand, processHearsHooks } from './executor.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
@@ -168,6 +172,11 @@ export class Command<
     private event: Partial<HookStore> = {}
     private subcommands = new Map<string, AnyCommand>()
     private parent?: AnyCommand
+    // Kept separate from generic before hooks so priorities cannot move security stages.
+    private earlyGuards: Guard<PolicyContext<Scope>>[] = []
+    private resolvedGuards: Guard<YabaiContext<Scope, Metadata, Singleton>>[] = []
+    private ratePolicies: RatePolicy[] = []
+    private finalizers: ((ctx: YabaiErrorContext<Scope, Metadata, Singleton>, outcome: ExecutionOutcome) => MaybePromise<void>)[] = []
 
     // ---------------------------------------------------------------------------
     // Caches
@@ -424,6 +433,37 @@ export class Command<
     // Hook Registration
     // =========================================================================
 
+    /** Inherited, pre-validation policy; only message-level fields are available. */
+    guard(fn: Guard<PolicyContext<Scope>>): this {
+        if (typeof fn !== 'function') throw new TypeError('Guard must be a function')
+        this.earlyGuards.push(fn)
+        return this
+    }
+
+    /** Leaf-only authorization after validation and resolution. */
+    authorize(fn: Guard<YabaiContext<Scope, Metadata, Singleton>>): this {
+        if (typeof fn !== 'function') throw new TypeError('Guard must be a function')
+        if (this.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
+        this.resolvedGuards.push(fn)
+        return this
+    }
+
+    rateLimit(options: RateLimitOptions): this {
+        this.ratePolicies.push(createRatePolicy(options))
+        return this
+    }
+
+    cooldown(options: CooldownOptions): this {
+        return this.rateLimit({ ...options, limit: 1 })
+    }
+
+    /** Runs once per matched execution, including denials and handled failures. */
+    onFinally(fn: (ctx: YabaiErrorContext<Scope, Metadata, Singleton>, outcome: ExecutionOutcome) => MaybePromise<void>): this {
+        if (typeof fn !== 'function') throw new TypeError('Finalizer must be a function')
+        this.finalizers.push(fn)
+        return this
+    }
+
     onBeforeAction<Fn extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
         priority: number = PRIORITY.BEFORE_ACTION,
@@ -454,8 +494,8 @@ export class Command<
         return this as any
     }
 
-    resolve<const R extends Record<string, unknown>>(
-        resolver: (ctx: YabaiContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | Promise<ContextExtension<R, Singleton>>,
+    resolve<const R extends Record<string, unknown> = {}>(
+        resolver: (ctx: YabaiContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | ExecutionControl | Promise<ContextExtension<R, Singleton> | ExecutionControl>,
     ): Command<
         Scope,
         Metadata,
@@ -573,8 +613,8 @@ export class Command<
         return this as any
     }
 
-    derive<const R extends Record<string, unknown>>(
-        fn: (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | Promise<ContextExtension<R, Singleton>>,
+    derive<const R extends Record<string, unknown> = {}>(
+        fn: (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => ContextExtension<R, Singleton> | ExecutionControl | Promise<ContextExtension<R, Singleton> | ExecutionControl>,
     ): Command<
         Scope,
         Metadata,
@@ -590,6 +630,7 @@ export class Command<
     > {
         const handler = async (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => {
             const result = await fn(ctx)
+            if (isExecutionControl(result)) return result
             extendContext(ctx, result)
             return undefined
         }
@@ -638,14 +679,15 @@ export class Command<
         if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
             throw new Error('Cannot compose commands with incompatible scopes')
         }
+        if ((cmd as AnyCommand) === this) throw new TypeError('Cannot compose a command with itself')
+        // Copying mounted instances would retain the source parent and bypass receiver policies.
+        if (cmd.parent || cmd.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Compose only unmounted leaf extensions')
+        if (this.subcommands.size && cmd.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
         assertSchemaEntries('arguments', this.meta.arguments, [...cmd.meta.arguments])
         assertSchemaEntries('options', this.meta.options, [...cmd.meta.options])
         for (const key of Reflect.ownKeys(cmd.singleton.decorator)) assertContextKey(key)
         assertNewKeys(this.singleton.decorator, Object.keys(cmd.singleton.decorator), 'decorator')
         assertNewKeys(this.singleton.store, Object.keys(cmd.singleton.store), 'state')
-        for (const name of cmd.subcommands.keys()) {
-            if (this.subcommands.has(name)) throw new TypeError(`Duplicate subcommand: ${name}`)
-        }
         // Keep the receiving command’s routing identity and merge extension data.
         const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions, category } = this.#metadata
         const merged = mergeMeta(this.#metadata, cmd.#metadata)
@@ -657,8 +699,11 @@ export class Command<
         this._localPrefixCache = null
         this._globalPrefixCache = null
         this.invalidateDisplayCache()
-        this.mergeSubcommands(cmd.subcommands)
         this.event = mergeHooks(this.event, cmd.event)
+        this.earlyGuards.push(...cmd.earlyGuards)
+        this.resolvedGuards.push(...cmd.resolvedGuards)
+        this.ratePolicies.push(...cmd.ratePolicies)
+        this.finalizers.push(...cmd.finalizers)
         this.markAllHooksDirty()
         // Keep the receiving store object stable; values are shared by reference, not deep-merged.
         Object.assign(this.singleton.decorator, cmd.singleton.decorator)
@@ -732,6 +777,7 @@ export class Command<
             }
         }
     > {
+        if (this.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
         const result = typeof input === 'function' ? input(new Command<Scope>({ scope: this.meta.scope })) : input
         for (let current: AnyCommand | undefined = this; current; current = current.parent) {
             if (current === result) throw new Error('Cannot mount a command onto itself or its descendant')
@@ -814,9 +860,15 @@ export class Command<
 
     public async runCommand(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
         if (!target.acceptsScope(context.kind)) return
+        const ancestors: AnyCommand[] = []
+        for (let current: AnyCommand | undefined = target; current; current = current.parent) ancestors.unshift(current)
         await executeCommand(target, context, {
             getHooks: event => target.getHooks(event),
             respond: (ctx, result) => target.maybeResponse(ctx, result),
+            earlyGuards: [...new Set(ancestors.flatMap(command => command.earlyGuards))],
+            resolvedGuards: [...target.resolvedGuards],
+            policies: ancestors.flatMap(command => command.ratePolicies),
+            finalizers: [...target.finalizers],
         })
     }
 
@@ -828,7 +880,7 @@ export class Command<
     ): YabaiContext<Scope, Metadata, Singleton> {
         const target: AnyCommand = cmdMatch.subcommand ?? this
         return buildContext(target, yabai, msg, cmdMatch, conn,
-            target.createRedirectFunction(yabai, msg.clone() as AnyYabaiMessage, cmdMatch, conn),
+            target.createRedirectFunction(yabai, msg.clone() as AnyYabaiMessage, cmdMatch, conn, redirectPath(msg, target)),
         ) as unknown as YabaiContext<Scope, Metadata, Singleton>
     }
 
@@ -895,8 +947,9 @@ export class Command<
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
         conn: WASocket,
+        path: readonly AnyCommand[],
     ): YabaiContextRedirect {
-        return createRedirectFunction(yabai, msg, cmdMatch, conn, {
+        return createRedirectFunction(yabai, msg, cmdMatch, conn, path, {
             acceptsScope: (command, kind) => command.acceptsScope(kind),
             buildContext: (command, bot, message, match, socket) => command.buildContext(bot, message, match, socket) as AnyYabaiContext,
         })
@@ -934,11 +987,6 @@ export class Command<
         const result = sortPrefixesDesc([...normalizePrefixes(globalPrefix)])
         this._globalPrefixCache = { key, result }
         return result
-    }
-
-    private mergeSubcommands(source: Map<string, AnyCommand>): void {
-        this.subcommands = new Map([...this.subcommands, ...source])
-        this._subcommandsCache = null
     }
 
     private markAllHooksDirty(): void {

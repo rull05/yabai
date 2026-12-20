@@ -1,7 +1,14 @@
+import { ExecutionError } from './control.js'
 import { extendContext } from './context-fields.js'
 import type { WASocket } from 'baileys'
 import type { Yabai } from '../yabai/yabai.js'
 import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, YabaiCommandMatchResult, YabaiContextRedirect } from '../types/index.js'
+
+const redirectPaths = new WeakMap<object, readonly AnyCommand[]>()
+const MAX_REDIRECT_DEPTH = 32
+export function redirectPath(message: object, target: AnyCommand): readonly AnyCommand[] {
+    return redirectPaths.get(message) ?? [target]
+}
 
 type RedirectAccess = {
     acceptsScope(command: AnyCommand, kind: AnyYabaiMessage['kind']): boolean
@@ -35,10 +42,14 @@ export function createRedirectFunction(
     msg: AnyYabaiMessage,
     cmdMatch: YabaiCommandMatchResult,
     conn: WASocket,
+    path: readonly AnyCommand[],
     access: RedirectAccess,
 ): YabaiContextRedirect {
     return async (targetCommand, modifications = {}) => {
+        // Keep the previous scope-mismatch no-op for compatibility; never execute the target.
         if (!access.acceptsScope(targetCommand, msg.kind)) return
+        if (path.includes(targetCommand)) throw new ExecutionError('REDIRECT_CYCLE', 'Command redirect cycle detected')
+        if (path.length >= MAX_REDIRECT_DEPTH) throw new ExecutionError('REDIRECT_DEPTH', 'Command redirect depth exceeded')
         for (const key of Object.keys(modifications)) {
             if (key !== 'text' && key !== 'query' && key !== 'args') throw new TypeError(`Invalid redirect input: ${key}`)
         }
@@ -63,6 +74,7 @@ export function createRedirectFunction(
         }
 
         const newMessage = msg.clone({ text: modifications.text ?? msg.text })
+        redirectPaths.set(newMessage, [...path, targetCommand])
         const redirectCtx = access.buildContext(targetCommand, yabai, newMessage, redirectMatch, conn)
 
         await targetCommand.runCommand(targetCommand, redirectCtx as AnyYabaiContext)
