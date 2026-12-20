@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.types.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "outDir": "./test-remote/declarations"
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "examples",
+    "test-remote"
+  ]
+}

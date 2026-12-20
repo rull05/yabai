@@ -7,6 +7,10 @@ import P from 'pino'
 import {
   AnyCommand,
   EmptySingleton,
+  SingletonBase,
+  ContextKeys,
+  NewFieldName,
+  ReservedContextKey,
   AnyYabaiMessage,
   BaileysConnectedCallback,
   BaileysConnection,
@@ -18,19 +22,28 @@ import {
 } from '../types/index.js'
 import { mergeDeep } from '../utils/index.js'
 
-import { Command } from '../command/command.js'
+import type { Command } from '../command/command.js'
 import { buildAdapter } from '../baileys/adapter.js'
 import { EMPTY_STRING } from '../constants.js'
 import { YabaiMessage } from '../message/message.js'
 
 import { CommandRegistry, CommandEntry } from './command-registry.js'
 import { GroupMetadataResolver } from './group-metadata-resolver.js'
-import type { AuthState, Logger, WithProp, YabaiCache } from '../types/index.js'
+import type { AuthState, Logger, YabaiCache } from '../types/index.js'
+
+import { ApplicationEngine, type ApplicationPhase } from './application.js'
+import { commandDeclaration, PluginError } from './plugin.js'
+import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationExtensionResult, CommandDeclarationResult, Decorated, MergeSingleton, MergeMacros, NamedApplicationCommand, PluginContext, PluginCompositionCheck, PluginMacros, PluginSingleton, PluginSource, Stored } from './plugin.js'
+import type { MacroRegistry } from '../command/macro.js'
 
 export type { AuthState, YabaiCache }
 
 
-export class Yabai extends EventEmitter {
+export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegistry = {}> extends EventEmitter {
+  declare readonly '~Singleton': S
+  declare readonly '~Macros': M
+  #application?: ApplicationEngine
+  #standaloneUsed = false
   public config: YabaiConfig
   public logger: Logger
   public caches: YabaiCache
@@ -40,7 +53,7 @@ export class Yabai extends EventEmitter {
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
-  constructor(config: { auth: MaybePromise<AuthState>, baileys?: (inst: Yabai) => BaileysConnection } ) {
+  constructor(config: { auth: MaybePromise<AuthState>, baileys?: (inst: Yabai<any, any>) => BaileysConnection } ) {
     super()
     this.authState = config.auth
     this.config = { prefix: EMPTY_STRING }
@@ -57,13 +70,75 @@ export class Yabai extends EventEmitter {
     return this.#registry.commands
   }
 
-  decorate<const Name extends string, const Value>(
-    name: Name,
-    value: Value,
-  ): WithProp<this, Name, Value> {
-    Object.assign(this, { [name]: value })
-    return this as WithProp<this, Name, Value>
+  private composition(): ApplicationEngine {
+    if (!this.#application) {
+      if (this.#standaloneUsed || this.commands.size) throw new PluginError('PLUGIN_STATE', 'Cannot combine standalone registrations with application composition; use app.command() or app.group()')
+      this.#application = new ApplicationEngine()
+    }
+    return this.#application
   }
+
+  private assertStandalone(): void {
+    if (this.#application) throw new PluginError('PLUGIN_STATE', 'Standalone registration is disabled in composed applications')
+    this.#standaloneUsed = true
+  }
+
+  use<P extends AnyPlugin>(source: PluginSource<P>, ..._check: PluginCompositionCheck<S, PluginSingleton<P>, M, PluginMacros<P>>): Yabai<MergeSingleton<S, PluginSingleton<P>>, MergeMacros<M, PluginMacros<P>>> {
+    this.composition().use(source)
+    return this as unknown as Yabai<MergeSingleton<S, PluginSingleton<P>>, MergeMacros<M, PluginMacros<P>>>
+  }
+
+  extend<C extends ApplicationExtensionResult>(configure: (seed: ApplicationBuilder<S, M>) => C): Yabai<C['~Singleton'], C['~Macros']> {
+    this.composition().extend(configure as unknown as ApplicationExtension)
+    return this as unknown as Yabai<C['~Singleton'], C['~Macros']>
+  }
+
+  decorate<const K extends string, V>(name: NewFieldName<K, ReservedContextKey | ContextKeys<S>>, value: V): Yabai<Decorated<S, K, V>, M> {
+    this.composition().extend(seed => seed.decorate(name as never, value))
+    return this as unknown as Yabai<Decorated<S, K, V>, M>
+  }
+
+  state<const K extends string, V>(name: NewFieldName<K, keyof S['store'] | keyof Object | 'prototype'>, value: V): Yabai<Stored<S, K, V>, M> {
+    this.composition().extend(seed => seed.state(name as never, value))
+    return this as unknown as Yabai<Stored<S, K, V>, M>
+  }
+
+  command<const N extends string>(name: N, configure: (seed: NamedApplicationCommand<N, S, M>) => CommandDeclarationResult): this {
+    this.composition().command(commandDeclaration(name, false, configure as unknown as ApplicationExtension))
+    return this
+  }
+
+  onApplicationStart(callback: (ctx: PluginContext<S>) => MaybePromise<void>): this {
+    this.composition().onStart(callback)
+    return this
+  }
+
+  onApplicationStop(callback: (ctx: PluginContext<S>) => MaybePromise<void>): this {
+    this.composition().onStop(callback)
+    return this
+  }
+
+  get applicationContext(): PluginContext<S> {
+    if (!this.#application) throw new PluginError('PLUGIN_STATE', 'Standalone applications have no application context')
+    return this.#application.context as PluginContext<S>
+  }
+  get store(): S['store'] { return this.applicationContext.store }
+  get pluginNames(): readonly string[] { return this.#application?.pluginNames ?? Object.freeze([]) }
+  get applicationPhase(): ApplicationPhase { return this.#application?.phase ?? 'standalone' }
+
+  private publish(commands: readonly AnyCommand[]): void {
+    const registry = new CommandRegistry(this.logger)
+    for (const command of commands) registry.register(command)
+    this.#registry = registry
+  }
+
+  async prepare(): Promise<this> {
+    if (this.#application) await this.#application.prepare(commands => this.publish(commands))
+    return this
+  }
+
+  /** @internal Prevent managed dispatch and redirects from escaping the policy tree. */
+  isCommandAllowed(command: AnyCommand): boolean { return !this.#application || this.#application.allowsExecution(command) }
 
   usePairing(opt: PairingOptions): this {
     this.config.pairing = opt
@@ -91,11 +166,15 @@ export class Yabai extends EventEmitter {
   }
 
   async run(cb?: BaileysConnectedCallback): Promise<void> {
-    await this.baileys.connect(cb)
+    if (!this.#application) { this.assertStandalone(); await this.baileys.connect(cb); return }
+    await this.#application.run(commands => this.publish(commands), {
+      connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
+    })
   }
 
   async stop(err?: Error): Promise<void> {
-    await this.baileys.disconnect(err)
+    if (!this.#application) { await this.baileys.disconnect(err); return }
+    await this.#application.stop(() => this.baileys.disconnect(err))
   }
 
   on<K extends keyof YabaiEventMap>(
@@ -139,6 +218,11 @@ export class Yabai extends EventEmitter {
   }
 
   async handle(message: WAMessage, conn: WASocket): Promise<this> {
+    if (this.#application) return this.#application.dispatch(() => this.dispatchMessage(message, conn), this)
+    return this.dispatchMessage(message, conn)
+  }
+
+  private async dispatchMessage(message: WAMessage, conn: WASocket): Promise<this> {
     try {
       if (
         !message.message ||
@@ -157,9 +241,10 @@ export class Yabai extends EventEmitter {
 
       const prefix = this.config.prefix
 
-      await Promise.all(
+      await Promise.allSettled(
         this.#registry.resolve(String(msg.text ?? ''), prefix).map(async (cmd) => {
           try {
+            if (this.#application && !this.#application.owns(cmd, true)) return
             await cmd.handle(this, msg.clone() as AnyYabaiMessage, conn, prefix)
           } catch (err) {
             this.logger.error({ err, command: cmd.meta.name }, 'Failed to dispatch command')
@@ -181,24 +266,22 @@ export class Yabai extends EventEmitter {
   }
 
   register(cmd: AnyCommand, filepath?: string): this {
+    this.assertStandalone()
     this.#registry.register(cmd, filepath)
     return this
   }
 
   /** Register a named command tree. Group declarations are global within that tree. */
-  group<const Name extends string, Result extends AnyCommand>(
+  group<const Name extends string>(
     name: Name,
-    configure: (group: Command<'all', Omit<Command['~Metadata'], 'name' | 'pattern'> & { name: Name; pattern: `${Name}` }, EmptySingleton, 'global'>) => Result,
+    configure: (group: NamedApplicationCommand<Name, S, M, 'global'>) => CommandDeclarationResult,
   ): this {
-    if (!name || /\s/.test(name)) throw new TypeError('Group name must be a single nonempty token')
-    const root = new Command().name(name).as('global')
-    const result = configure(root)
-    if ((result as AnyCommand) !== root || result.meta.name !== name) throw new TypeError('Group callback must return its supplied builder with the original name')
-    if (!Object.keys(result.getSubcommands()).length) throw new TypeError('Group must have at least one child')
-    return this.register(result)
+    this.composition().command(commandDeclaration(name, true, configure as unknown as ApplicationExtension))
+    return this
   }
 
   removeCommand(filepath: string): this {
+    this.assertStandalone()
     this.#registry.removeCommand(filepath)
     return this
   }
@@ -207,6 +290,7 @@ export class Yabai extends EventEmitter {
     filepath: string,
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<void> {
+    this.assertStandalone()
     await this.#registry.reloadCommand(filepath, cb)
   }
 
@@ -214,6 +298,7 @@ export class Yabai extends EventEmitter {
     filepath: string,
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<void> {
+    this.assertStandalone()
     await this.#registry.loadCommand(filepath, cb)
   }
 
@@ -221,6 +306,7 @@ export class Yabai extends EventEmitter {
     directory: string,
     cb?: (cmd: Command) => MaybePromise<AnyCommand>,
   ): Promise<this> {
+    this.assertStandalone()
     await this.#registry.loadCommandsFrom(directory, cb)
     return this
   }

@@ -17,8 +17,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.0.1–1.4.0 | Foundation, indexed routing, modular execution, schema engine, typed command context | Existing runtime/type regression tests; local build |
 | 1.5.0 | Lifecycle and authorization | Strict guards, controls, outcomes, inherited quotas, redirect bounds; no bypass in supported dispatch paths |
 | 1.6.0 | Scoped lifecycle propagation and command groups | Separate message scope and visibility; explicit inheritance and conflicts; nested/redirect/reload tests |
-| 1.7.0 | Typed macro expansion (candidate) | Typed input and inferred context; recursive expansion bounds; no hot-path expansion |
-| 1.8.0 | Generic application and plugin engine | Sync/async dependencies, deduplication, cycle detection, startup rollback and reverse shutdown; typed composition |
+| 1.7.0 | Typed macro expansion | Typed input and inferred context; recursive expansion bounds; no hot-path expansion |
+| 1.8.0 | Generic application and plugin engine (candidate) | Sync/async dependencies, deduplication, cycle detection, startup rollback and reverse shutdown; typed composition |
 | 1.9.0 | Named models and advanced schemas | Structured collections, input/output types, transforms, async validation, Standard Schema interoperability; precise errors |
 | 1.10.0 | Lexer and argument grammar | Quotes, escapes, variadics, rest and repeated flags; source positions; parser/validation separation |
 | 1.11.0 | Execution compiler | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |

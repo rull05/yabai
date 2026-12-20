@@ -64,9 +64,9 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   text: string
 
   protected _conn: WASocket
-  protected _yabai: Yabai
+  protected _yabai: Yabai<any, any>
 
-  private constructor(yabai: Yabai, webMessage: WAMessage, conn: WASocket) {
+  private constructor(yabai: Yabai<any, any>, webMessage: WAMessage, conn: WASocket) {
     this.webMessage = webMessage
     this._conn = conn
     this._yabai = yabai
@@ -99,7 +99,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   
 
   static create(
-    yabai: Yabai,
+    yabai: Yabai<any, any>,
     message: WAMessage,
     conn: WASocket,
   ): YabaiMessage<'group'> | YabaiMessage<'private'> {

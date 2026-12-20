@@ -14,9 +14,9 @@ export class GroupParticipant<R extends YabaiGroupParticipantRole>
   pn?: string
   role: R
 
-  protected _yabai: Yabai
+  protected _yabai: Yabai<any, any>
 
-  constructor(yabai: Yabai, participant: BaileysGroupParticipant | AnyYabaiGroupParticipant) {
+  constructor(yabai: Yabai<any, any>, participant: BaileysGroupParticipant | AnyYabaiGroupParticipant) {
     const isYabaiGroupParticipant = (p: unknown): p is AnyYabaiGroupParticipant => {
       return p instanceof GroupParticipant
     }

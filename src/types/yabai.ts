@@ -382,7 +382,7 @@ export type ScopeAssignable<ParentScope, ChildScope> = [
       }
   : unknown
 
-export type Plugin = Yabai | ((yabai: Yabai) => any)
+export type Plugin = import('../yabai/plugin.js').PluginSource
 export type AnyCommand = Command<any, any, any, any, any, any>
 export type YabaiCommandPermissions = 'all' | 'owner' | 'admin' | 'superadmin'
 

@@ -54,7 +54,7 @@ import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } 
 import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
 import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
 import { executeCommand, processHearsHooks } from './executor.js'
-import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot } from './scope.js'
+import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot, type InheritedApplicationMacros } from './scope.js'
 import { expandMacros, macroEntries, mergeMacroDefinitions, MacroError, type AppliedMacro, type RuntimeMacro, type MacroRegistry, type MacroFactory, type MacroConfig, type ConfigurationCheck, type ConfiguredSingleton, type ConfiguredMetadata, type MacroDefinitionCheck, type MacroExpansion, type MacroCompositionCheck } from './macro.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
@@ -93,8 +93,8 @@ export class Command<
     declare '~Visibility': Visibility
     declare '~Global': Global
     declare '~Macros': Macros
-    #macros = new Map<string, RuntimeMacro>()
-    #appliedMacros = new Map<string, AppliedMacro>()
+    #macros: ReadonlyMap<string, RuntimeMacro> = new Map()
+    #appliedMacros: ReadonlyMap<string, AppliedMacro> = new Map()
     #configuring = false
 
     // ---------------------------------------------------------------------------
@@ -186,6 +186,8 @@ export class Command<
     private parent?: AnyCommand
     #visibility: LifecycleVisibility = 'local'
     #globalSnapshot?: ScopeSnapshot
+    #applicationMacros?: ReadonlyMap<string, RuntimeMacro>
+    #globalApplicationApplied?: ReadonlyMap<string, AppliedMacro>
     #mounting = false
     #mountState?: 'pending' | 'attached' | 'failed'
     // Kept separate from generic before hooks so priorities cannot move security stages.
@@ -781,6 +783,7 @@ export class Command<
             >
         }, Visibility, Global, Macros & NewCommand['~Macros']
     > {
+        if (this.#applicationMacros && cmd.event.hears?.length) throw new TypeError('Hears hooks are standalone-only in composed applications')
         if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
             throw new Error('Cannot compose commands with incompatible scopes')
         }
@@ -904,6 +907,30 @@ export class Command<
         this.markAllHooksDirty()
     }
 
+    /** @internal Application declarations are a global, non-routable parent. */
+    assertApplicationExtension(): void {
+        if (this.meta.scope !== 'all' || this.meta.name || this.meta.pattern || this.parent ||
+            this.#visibility !== 'global' || this.handler.length || this.subcommands.size || this.event.hears?.length) {
+            throw new TypeError('Application extensions must retain an unnamed global builder without actions, hears hooks or children')
+        }
+    }
+
+    /** @internal Mount a top-level application command with the application's macro registry. */
+    mountApplication(configure: (child: AnyCommand) => AnyCommand): AnyCommand {
+        let child!: AnyCommand
+        // mount() already handles scope inheritance, shared state, rollback and sealing.
+        ;(this.mount as unknown as (callback: (seed: AnyCommand) => AnyCommand) => unknown)(seed => {
+            // Both registries are copy-on-write; children can share the sealed root snapshots.
+            seed.#applicationMacros = this.#macros
+            seed.#globalApplicationApplied = this.#appliedMacros
+            seed.#macros = this.#macros
+            seed.#appliedMacros = this.#appliedMacros
+            child = configure(seed)
+            return child
+        })
+        return child
+    }
+
     mount<SubCommand extends AnyCommand>(
         input: MountInput<Scope, Singleton, Visibility, Global, SubCommand> & ScopeAssignable<Scope, SubCommand['~Scope']>,
     ): Command<
@@ -948,6 +975,14 @@ export class Command<
                 seed = new Command<Scope>({ scope: this.meta.scope }) as AnyCommand
                 if (inherited) seed.applyScopeSnapshot(inherited)
                 seed.#globalSnapshot = global
+                if (this.#applicationMacros) {
+                    const exported = this.#visibility === 'local' ? this.#globalApplicationApplied :
+                        new Map([...this.#appliedMacros].filter(([name, record]) => this.#applicationMacros!.get(name) === record.factory))
+                    seed.#applicationMacros = this.#applicationMacros
+                    seed.#globalApplicationApplied = this.#visibility === 'global' ? exported : this.#globalApplicationApplied
+                    seed.#macros = this.#applicationMacros
+                    seed.#appliedMacros = exported ?? new Map()
+                }
                 seed.parent = this
                 seed.#mountState = 'pending'
                 this.#mounting = true
@@ -955,6 +990,7 @@ export class Command<
                 if (result !== seed) throw new TypeError('Mount callback must return its supplied command builder')
             } else {
                 result = input as AnyCommand
+                if (!(result instanceof Command)) throw new TypeError('Expected a Command instance')
                 if (result.#mountState === 'pending' || result.#mountState === 'failed') throw new TypeError('Cannot mount an incomplete builder')
             }
             for (let current: AnyCommand | undefined = this; current; current = current.parent) {
@@ -1013,11 +1049,12 @@ export class Command<
 
 
     async handle(
-        yabai: Yabai,
+        yabai: Yabai<any, any>,
         message: AnyYabaiMessage,
         conn: WASocket,
         prefix: MaybeArray<string>,
     ): Promise<YabaiCommandMatchResult | void> {
+        if (typeof yabai.isCommandAllowed === 'function' && !yabai.isCommandAllowed(this)) return
         if (!this.acceptsScope(message.kind)) return
 
         // Hears hooks can consume the message before command matching
@@ -1044,6 +1081,7 @@ export class Command<
     }
 
     public async runCommand(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
+        if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
         if (!target.acceptsScope(context.kind)) return
         if (!target.handler.length && target.subcommands.size) return
         const ancestors: AnyCommand[] = []
@@ -1059,7 +1097,7 @@ export class Command<
     }
 
     protected buildContext(
-        yabai: Yabai,
+        yabai: Yabai<any, any>,
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
         conn: WASocket,
@@ -1122,6 +1160,7 @@ export class Command<
     }
 
     private pushHooks<E extends keyof HookStore>(event: E, containers: HookContainer[]): void {
+        if (event === 'hears' && this.#applicationMacros) throw new TypeError('Hears hooks are standalone-only in composed applications')
         if (event !== 'hears') this.assertScopeOpen()
         const store = (this.event[event] ??= [] as any)
         store.push(...(containers as any))
@@ -1130,7 +1169,7 @@ export class Command<
     }
 
     private createRedirectFunction(
-        yabai: Yabai,
+        yabai: Yabai<any, any>,
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
         conn: WASocket,
@@ -1192,7 +1231,7 @@ export type InferContext<Cmd extends AnyCommand> = YabaiContext<Cmd['~Scope'], C
 
 /** Builder seed for an explicitly mounted child, with only exported fields. */
 export type ChildCommand<S extends YabaiCommandScope, T extends SingletonBase, V extends LifecycleVisibility, G extends SingletonBase | undefined> =
-    Command<S, Command<S>['~Metadata'], ChildSingleton<T, V, G>, 'local', ChildGlobal<T, V, G>>
+    Command<S, Command<S>['~Metadata'], ChildSingleton<T, V, G>, 'local', ChildGlobal<T, V, G>, InheritedApplicationMacros<G>>
 
 type MountInput<S extends YabaiCommandScope, T extends SingletonBase, V extends LifecycleVisibility, G extends SingletonBase | undefined, C extends AnyCommand> =
     ((child: ChildCommand<S, T, V, G>) => C) | (V extends 'local' ? G extends undefined ? C : never : never)

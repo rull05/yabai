@@ -4,8 +4,7 @@
 
 # Yabai
 
-Yabai is a lightweight TypeScript framework for building WhatsApp bots and automation on top of Baileys.
-It gives you a simple event-driven API for handling incoming messages, registering commands, and replying to users.
+Yabai is a type-safe, composable TypeScript framework for building WhatsApp applications on top of Baileys. It supports declarative command policies, schemas, macros, scoped context, and application plugins.
 
 ## Features
 
@@ -46,6 +45,28 @@ new Yabai({ auth })
   })
   .run()
 ```
+
+## Typed application plugins (v1.8.0)
+
+```ts
+import { Yabai, YabaiPlugin } from 'yabai'
+import { useMultiFileAuthState } from 'baileys'
+
+const auth = await useMultiFileAuthState('auth_info')
+const analytics = new YabaiPlugin({ name: 'analytics' })
+  .state('requests', 0)
+  .onStart(() => { console.log('Analytics ready') })
+  .command('count', seed => seed.action(({ store }) => String(++store.requests)))
+
+const app = new Yabai({ auth })
+  .use(analytics)
+  .usePrefix('!')
+  .command('ping', seed => seed.action(() => 'pong'))
+
+await app.run()
+```
+
+Plugins support typed context accumulation, asynchronous dependencies, deduplicated initialization, startup rollback and reverse-order shutdown. See [Application Plugins](docs/PLUGINS.md) for the managed application API, lifecycle rules, and migration. Use `app.command` and `app.group` with plugins; standalone registration remains a separate mode.
 
 ## Registering Commands
 
