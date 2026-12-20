@@ -1,3 +1,5 @@
+export { MacroError } from './command/macro.js'
+export type { MacroConfig, MacroExpansion, MacroFactory, MacroErrorCode, MacroInput, MacroRegistry } from './command/macro.js'
 export * from './command/control.js'
 export type { RateLimitOptions, CooldownOptions, RateLimitScope } from './command/policy.js'
 export { Command } from './command/command.js'

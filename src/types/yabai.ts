@@ -123,9 +123,8 @@ export type YabaiGroupParticipant<R extends YabaiGroupParticipantRole> = IdEntry
   isMember(): boolean
 }
 
-export type YabaiMacros = {
-  sender: Record<string, () => any>
-}
+/** Registry of declaration-time macro factories. */
+export type YabaiMacros = import('../command/macro.js').MacroRegistry
 
 /** Redirects accept raw inputs, not replacements for trusted execution context. */
 export type RedirectInput = { text?: string; query?: string; args?: string[] }
@@ -164,7 +163,7 @@ type ContextBase<K extends YabaiCommandScope, M extends CommandMetadata<K>, S ex
   (K extends 'all' ? AnyYabaiMessage : YabaiMessage<Extract<K, YabaiMessageKind>>) &
   Omit<YabaiCommandMatchResult, 'subcommand' | 'args'> & {
     conn: YabaiWASocket
-    command: Command<K, M, S, any, any>
+    command: Command<K, M, S, any, any, any>
     yabai: Yabai
     redirect: YabaiContextRedirect
     store: S['store']
@@ -272,6 +271,15 @@ export type YabaiCommandAfterHandler<
   R = unknown,
 > = (ctx: YabaiContextAfter<S, Metadata, Singleton>) => MaybePromise<R>
 
+/** Named callback signature retained in action metadata to keep exported command
+ * declarations portable without expanding the entire transport context. */
+export type YabaiActionHandler<
+  S extends YabaiCommandScope,
+  M extends CommandMetadata<S>,
+  State extends SingletonBase,
+  Result,
+> = (ctx: YabaiContext<S, M, State>) => Result
+
 export type YabaiCommandHandler<
   S extends YabaiCommandScope = 'all',
   Metadata extends CommandMetadata<S> = {
@@ -375,7 +383,7 @@ export type ScopeAssignable<ParentScope, ChildScope> = [
   : unknown
 
 export type Plugin = Yabai | ((yabai: Yabai) => any)
-export type AnyCommand = Command<any, any, any, any, any>
+export type AnyCommand = Command<any, any, any, any, any, any>
 export type YabaiCommandPermissions = 'all' | 'owner' | 'admin' | 'superadmin'
 
 export type CommandConfig<in out Scope extends YabaiCommandScope> = {

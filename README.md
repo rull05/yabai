@@ -169,3 +169,20 @@ bot.register(admin)
 ```
 
 `as('local' | 'scoped' | 'global')` controls ordinary declaration inheritance within a command tree, independently of message scope. Early security policies always apply to descendants. See [scoped composition and groups](docs/SCOPE.md) for visibility, shared state, group registration, migration and verification details. Reproduce the nested execution benchmark with `npm run benchmark:scope`.
+
+### Typed macros (v1.7)
+
+Register reusable declarations with `.macro()`, compose them with `.use()`, and select them with `.configure()` before mounting children. Macro expansion happens once during construction and preserves the ordinary execution pipeline.
+
+```ts
+const policies = new Command().scope('group').macro({
+    adminOnly: (enabled: boolean) => ({ guard: ({ sender }) => !enabled || sender.isAdmin() }),
+    cooldown: (duration: number) => ({ cooldown: { duration, scope: 'sender' } }),
+})
+
+const admin = new Command().name('admin').use(policies)
+    .configure({ adminOnly: true, cooldown: 5000 })
+    .action('Authorized')
+```
+
+See [macro declarations, typed nested configuration and limitations](docs/MACROS.md). Run `npm run benchmark:macro` to compare direct and macro-configured workloads.
