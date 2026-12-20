@@ -1,3 +1,4 @@
+import { hasActiveTrace, traceSpan, traceStatus } from '../trace.js'
 import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, HookStore, MaybePromise } from '../types/index.js'
 import { isPlainObject } from '../utils/index.js'
 import { mergeHookResult, PRIORITY } from './hooks.js'
@@ -29,6 +30,7 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
     const finishControl = async (control: ExecutionControl) => {
         if (control.kind === 'stop' && control.response !== undefined) await access.respond(context, control.response)
         outcome = Object.freeze({ kind: control.kind === 'stop' ? 'stopped' : 'skipped', stage })
+        traceStatus(outcome.kind)
     }
     // Snapshot registrations for this execution; changes apply to subsequent executions.
     const before = [...(access.getHooks('beforeHandle') ?? [])]
@@ -39,71 +41,94 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
         resetValidation(context)
         if (access.earlyGuards.length) {
             const policyContext = Object.freeze({ kind: context.kind, sender: context.sender, chat: context.chat, key: context.key, text: context.text }) as PolicyContext
-            for (const guard of access.earlyGuards) {
-                const result = await checkGuard(guard, policyContext)
-                if (result) { await finishControl(result); return }
-            }
+            const result = await traceControlSpan('guard', async () => {
+                for (const guard of access.earlyGuards) {
+                    const control = await checkGuard(guard, policyContext)
+                    if (control) return control
+                }
+            })
+            if (result) { await finishControl(result); return }
         }
         stage = 'prepare'
         for (const hook of before) {
             if (hook.priority >= PRIORITY.BEFORE_ACTION) continue
             stage = hook.subType === 'arguments' || hook.subType === 'options' ? 'validation' : hook.subType === 'resolve' ? 'resolve' : hook.priority === PRIORITY.DERIVE ? 'derive' : 'prepare'
-            const result = await runBeforeHook(hook, context)
+            const result = await traceControlSpan(stage, () => runBeforeHook(hook, context))
             if (result) { await finishControl(result); return }
         }
         stage = 'authorize'
-        for (const guard of access.resolvedGuards) {
-            const result = await checkGuard(guard, context)
+        if (access.resolvedGuards.length) {
+            const result = await traceControlSpan(stage, async () => {
+                for (const guard of access.resolvedGuards) {
+                    const control = await checkGuard(guard, context)
+                    if (control) return control
+                }
+            })
             if (result) { await finishControl(result); return }
         }
         stage = 'rateLimit'
-        const rejected = admitPolicies(access.policies, context)
+        const rejected = access.policies.length ? traceControlSpan(stage, () => admitPolicies(access.policies, context)) : admitPolicies(access.policies, context)
         if (rejected) { await finishControl(rejected); return }
         stage = 'beforeAction'
         for (const hook of before) {
             if (hook.priority < PRIORITY.BEFORE_ACTION) continue
-            const result = await runBeforeHook(hook, context)
+            const result = await traceControlSpan(stage, () => runBeforeHook(hook, context))
             if (result) { await finishControl(result); return }
         }
         stage = 'action'
         if (!handlers.length) context.conn?.logger?.warn({ command: target.meta.name || '(unnamed)' }, 'command matched but has no handler')
         const results: unknown[] = []
-        for (const handler of handlers) {
-            const result = await handler(context)
-            if (isExecutionControl(result)) { await finishControl(result); return }
-            await access.respond(context, result)
-            results.push(result)
-        }
+        const actionControl = await traceControlSpan(stage, async () => {
+            for (const handler of handlers) {
+                const result = await handler(context)
+                if (isExecutionControl(result)) return result
+                await access.respond(context, result)
+                results.push(result)
+            }
+        })
+        if (actionControl) { await finishControl(actionControl); return }
         stage = 'afterAction'
         if (after.length) {
-            const ctxWithResult = Object.assign(context, { result: results })
-            for (const { fn } of after) {
-                const result = await fn(ctxWithResult)
-                if (isExecutionControl(result)) { await finishControl(result); return }
-                await access.respond(context, result)
-            }
+            const control = await traceControlSpan(stage, async () => {
+                const ctxWithResult = Object.assign(context, { result: results })
+                for (const { fn } of after) {
+                    const result = await fn(ctxWithResult)
+                    if (isExecutionControl(result)) return result
+                    await access.respond(context, result)
+                }
+            })
+            if (control) { await finishControl(control); return }
         }
         outcome = Object.freeze({ kind: 'completed', results: Object.freeze([...results]) })
     } catch (err) {
         const error = normalizeError(err)
         outcome = Object.freeze({ kind: 'failed', stage, error })
-        if (errors.length) {
-            for (const { fn } of errors) {
-                const result = await fn(context, error)
-                if (isExecutionControl(result)) {
-                    if (result.kind === 'stop' && result.response !== undefined) await access.respond(context, result.response)
-                    break
+        traceStatus('error')
+        await traceSpan('error', async () => {
+            if (errors.length) {
+                for (const { fn } of errors) {
+                    const result = await fn(context, error)
+                    if (isExecutionControl(result)) {
+                        if (result.kind === 'stop' && result.response !== undefined) await access.respond(context, result.response)
+                        break
+                    }
+                    await access.respond(context, result)
                 }
-                await access.respond(context, result)
-            }
-        } else context.conn?.logger?.error({ err: error, command: target.meta.name || '(unnamed)' }, 'unhandled command error')
+            } else context.conn?.logger?.error({ err: error, command: target.meta.name || '(unnamed)' }, 'unhandled command error')
+        })
     } finally {
         // Cleanup is LIFO, including when an error hook itself throws. Never skip later cleanup.
         const failures: unknown[] = []
-        for (const finalize of [...access.finalizers].reverse()) {
-            try { await finalize(context, outcome!) } catch (err) { failures.push(err) }
+        if (access.finalizers.length) await traceSpan('finalize', async () => {
+            for (const finalize of [...access.finalizers].reverse()) {
+                try { await finalize(context, outcome!) } catch (err) { failures.push(err) }
+            }
+            if (failures.length) traceStatus('error')
+        })
+        if (failures.length) {
+            traceStatus('error')
+            context.conn?.logger?.error({ err: new AggregateError(failures, 'Command finalization failed'), command: target.meta.name }, 'command finalization failed')
         }
-        if (failures.length) context.conn?.logger?.error({ err: new AggregateError(failures, 'Command finalization failed'), command: target.meta.name }, 'command finalization failed')
     }
 }
 
@@ -135,4 +160,16 @@ export async function runBeforeHook({ fn, subType }: HookStore['beforeHandle'][n
         // Preserve legacy truthy before-hook cancellation. New guards are strict.
         if (result) return stop(result)
     } else if (subType === 'resolve' || isPlainObject(result)) mergeHookResult(context, result, subType)
+}
+
+/** Record control results as stage outcomes without changing their meaning. */
+export function traceControlSpan<T extends ExecutionControl | undefined | void | Promise<ExecutionControl | undefined | void>>(stage: ExecutionStage, fn: () => T): T {
+    if (!hasActiveTrace()) return fn()
+    return traceSpan(stage, () => {
+        const result = fn()
+        const mark = (value: unknown) => { if (isExecutionControl(value)) traceStatus(value.kind === 'stop' ? 'stopped' : 'skipped') }
+        if (result instanceof Promise) return result.then(value => { mark(value); return value }) as T
+        mark(result)
+        return result
+    })
 }

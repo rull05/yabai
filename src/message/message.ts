@@ -1,3 +1,4 @@
+import { traceSpan, traceDetail } from '../trace.js'
 import { Transform } from 'node:stream'
 
 import {
@@ -70,13 +71,16 @@ export function hasDeferredGroupContext(message: object): boolean { return defer
 export function prepareGroupContext(message: object): Promise<void> | undefined {
   const state = deferredGroups.get(message)
   if (!state) return
-  return state.resolve().then(full => {
-    for (const field of groupFields) {
-      // Preserve explicit overrides made on a clone; never invoke a lazy getter.
-      if (Object.getOwnPropertyDescriptor(message, field)?.get !== state.getters.get(field)) continue
-      Object.defineProperty(message, field, { value: full[field], writable: true, enumerable: true, configurable: true })
-    }
-    deferredGroups.delete(message)
+  return traceSpan('context', () => {
+    traceDetail('full')
+    return state.resolve().then(full => {
+      for (const field of groupFields) {
+        // Preserve explicit overrides made on a clone; never invoke a lazy getter.
+        if (Object.getOwnPropertyDescriptor(message, field)?.get !== state.getters.get(field)) continue
+        Object.defineProperty(message, field, { value: full[field], writable: true, enumerable: true, configurable: true })
+      }
+      deferredGroups.delete(message)
+    })
   })
 }
 
@@ -231,7 +235,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
 
     let to = this.chat.id
     if (options.to) to = options.to
-    await this._conn.relayMessage(to, serialized.message!, options)
+    await traceSpan('send', () => this._conn.relayMessage(to, serialized.message!, options))
     return serialized
   }
 
@@ -297,12 +301,15 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       content.mentions = parseMention(content.text)
     }
 
-    const waMessage = await this._conn.sendMessage(
-      options?.to || this.webMessage.key.remoteJid!,
-      content,
-      options as MiscMessageGenerationOptions,
-    )
-    if (!waMessage) throw new Error('Failed to send message')
+    const waMessage = await traceSpan('send', async () => {
+      const sent = await this._conn.sendMessage(
+        options?.to || this.webMessage.key.remoteJid!,
+        content,
+        options as MiscMessageGenerationOptions,
+      )
+      if (!sent) throw new Error('Failed to send message')
+      return sent
+    })
     const deferred = deferredGroups.get(this)
     return deferred ? YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, deferred.load) : YabaiMessage.create(this._yabai, waMessage, this._conn)
   }

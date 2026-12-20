@@ -249,3 +249,16 @@ Enable reusable closure-based execution plans with `app.compile()`. Use `app.use
 ### Prism (optional group context optimization)
 
 Use `app.prism()` to defer group metadata until a command needs full context. Constant replies and unmatched group messages can avoid metadata requests, while security policies and unknown callbacks retain full context. See [Prism](docs/PRISM.md) for the explicit requirement API, fallback behavior, and benchmarks.
+
+### Trace (v1.13.0)
+
+Enable structured, sampled lifecycle diagnostics independently of the compiler and Prism:
+
+```ts
+app.trace(trace => trace
+    .onSpan(event => { console.log(event.stage, event.duration) })
+    .onSlowCommand(100, event => { console.warn(event.name, event.duration) }),
+    { sampleRate: 0.01 })
+```
+
+See [Trace documentation](docs/TRACE.md) for span categories, privacy, sampling, observer limits and telemetry integration.

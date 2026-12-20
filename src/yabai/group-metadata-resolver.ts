@@ -1,3 +1,4 @@
+import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
 import { WASocket } from 'baileys'
 
 import type { Logger, YabaiCache } from '../types/index.js'
@@ -12,16 +13,28 @@ export class GroupMetadataResolver {
   constructor(private readonly logger: Logger) {}
 
   async ensureCached(jid: string, conn: WASocket, caches: YabaiCache): Promise<void> {
-    if (caches.groups.has(jid)) return
+    return traceSpan('metadata', () => this.resolve(jid, conn, caches))
+  }
+
+  private async resolve(jid: string, conn: WASocket, caches: YabaiCache): Promise<void> {
+    if (caches.groups.has(jid)) { traceDetail('hit'); return }
 
     const pending = this.#inFlight.get(jid)
-    if (pending) return pending
-
-    const failedAt = this.#lastFailureAt.get(jid)
-    if (failedAt !== undefined && Date.now() - failedAt < FAILURE_COOLDOWN_MS) {
+    if (pending) {
+      if (!hasActiveTrace()) return pending
+      traceDetail('shared')
+      await pending
+      if (!caches.groups.has(jid)) traceStatus('error')
       return
     }
 
+    const failedAt = this.#lastFailureAt.get(jid)
+    if (failedAt !== undefined && Date.now() - failedAt < FAILURE_COOLDOWN_MS) {
+      traceDetail('cooldown'); traceStatus('error')
+      return
+    }
+
+    traceDetail('fetch')
     const fetchPromise = this.#fetch(jid, conn, caches)
     this.#inFlight.set(jid, fetchPromise)
     try {
@@ -37,6 +50,7 @@ export class GroupMetadataResolver {
       caches.groups.set(jid, metadata)
       this.#lastFailureAt.delete(jid)
     } catch (error) {
+      traceStatus('error')
       this.#lastFailureAt.set(jid, Date.now())
       this.logger.warn({ err: error, jid }, 'Failed to fetch group metadata')
     }
