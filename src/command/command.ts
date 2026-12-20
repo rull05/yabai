@@ -53,6 +53,7 @@ import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } 
 import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
 import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
 import { executeCommand, processHearsHooks } from './executor.js'
+import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot } from './scope.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
@@ -79,11 +80,15 @@ export class Command<
         arguments: {}
         subcommands: {}
     },
+    const in out Visibility extends LifecycleVisibility = 'local',
+    const in out Global extends SingletonBase | undefined = undefined,
 > {
     // Phantom types
     declare '~Scope': Scope
     declare '~Singleton': Singleton
     declare '~Metadata': Metadata
+    declare '~Visibility': Visibility
+    declare '~Global': Global
 
     // ---------------------------------------------------------------------------
     // Metadata
@@ -172,6 +177,10 @@ export class Command<
     private event: Partial<HookStore> = {}
     private subcommands = new Map<string, AnyCommand>()
     private parent?: AnyCommand
+    #visibility: LifecycleVisibility = 'local'
+    #globalSnapshot?: ScopeSnapshot
+    #mounting = false
+    #mountState?: 'pending' | 'attached' | 'failed'
     // Kept separate from generic before hooks so priorities cannot move security stages.
     private earlyGuards: Guard<PolicyContext<Scope>>[] = []
     private resolvedGuards: Guard<YabaiContext<Scope, Metadata, Singleton>>[] = []
@@ -243,7 +252,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         this.meta.name = name
         this.#metadata.pattern = mergePattern(name, ...this.meta.aliases)
@@ -270,7 +279,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         help.forEach((h) => this.meta.usage.add(h))
         this.invalidateDisplayCache()
@@ -294,7 +303,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         this.meta.category = category
         return this as any
@@ -317,7 +326,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         this.meta.description = description
         return this as any
@@ -340,7 +349,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         this.meta.prefix = prefix
         this._localPrefixCache = null
@@ -364,7 +373,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         aliases.forEach((a) => this.meta.aliases.add(a))
         this.#metadata.pattern = mergePattern(this.#metadata.pattern, ...aliases)
@@ -390,13 +399,13 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         tags.forEach((t) => this.meta.tags.add(t))
         return this as any
     }
 
-    scope<S extends YabaiCommandScope>(scope: S & ScopeAssignable<Scope, S>, hint?: string): Command<S, Metadata, Singleton> {
+    scope<S extends YabaiCommandScope>(scope: S & ScopeAssignable<Scope, S>, hint?: string): Command<S, Metadata, Singleton, Visibility, Global> {
         assertScopeNarrowing(this.meta.scope, scope)
         this.meta.scope = scope as unknown as Scope
         this.meta.scopeHint = hint
@@ -420,7 +429,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton
+        Singleton, Visibility, Global
     > {
         if (hidden) {
             this.meta.usage.clear()
@@ -440,10 +449,10 @@ export class Command<
         return this
     }
 
-    /** Leaf-only authorization after validation and resolution. */
+    /** Resolved authorization can be exported to every descendant with global visibility. */
     authorize(fn: Guard<YabaiContext<Scope, Metadata, Singleton>>): this {
         if (typeof fn !== 'function') throw new TypeError('Guard must be a function')
-        if (this.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
+        if (this.subcommands.size || this.#mounting) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command or registration before mounting children')
         this.resolvedGuards.push(fn)
         return this
     }
@@ -460,6 +469,7 @@ export class Command<
     /** Runs once per matched execution, including denials and handled failures. */
     onFinally(fn: (ctx: YabaiErrorContext<Scope, Metadata, Singleton>, outcome: ExecutionOutcome) => MaybePromise<void>): this {
         if (typeof fn !== 'function') throw new TypeError('Finalizer must be a function')
+        this.assertScopeOpen()
         this.finalizers.push(fn)
         return this
     }
@@ -467,7 +477,7 @@ export class Command<
     onBeforeAction<Fn extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
         priority: number = PRIORITY.BEFORE_ACTION,
-    ): Command<Scope, Metadata, Singleton> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
         if (!Number.isFinite(priority) || priority < PRIORITY.BEFORE_ACTION) throw new RangeError('Before-action priority must follow validation and resolution')
         this.pushHooks('beforeHandle', createHookContainers(fn, undefined, priority))
         return this as any
@@ -475,21 +485,21 @@ export class Command<
 
     onAfterAction<Fn extends YabaiCommandAfterHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
-    ): Command<Scope, Metadata, Singleton> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
         this.pushHooks('afterHandle', createHookContainers(fn))
         return this as any
     }
 
     onError<Fn extends YabaiCommandOnError<Scope, Error, Metadata, Singleton>>(
         fn: Fn,
-    ): Command<Scope, Metadata, Singleton> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
         this.pushHooks('error', createHookContainers(fn))
         return this as any
     }
 
     hears<const Hears extends YabaiCommandHears<Scope>>(
         fn: Hears,
-    ): Command<Scope, Metadata, Singleton> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
         this.pushHooks('hears', createHookContainers(fn))
         return this as any
     }
@@ -507,7 +517,7 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }
+        }, Visibility, Global
     > {
         this.pushHooks('beforeHandle', createHookContainers(resolver, 'resolve', PRIORITY.RESOLVE))
         return this as any
@@ -528,8 +538,9 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }
+        }, Visibility, Global
     > {
+        this.assertScopeOpen()
         const entries = Object.entries(args) as [string, Option][]
         if (entries.length === 0) return this as any
 
@@ -557,8 +568,9 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }
+        }, Visibility, Global
     > {
+        this.assertScopeOpen()
         const entries = Object.entries(options) as [string, Option][]
         if (entries.length === 0) return this as any
         assertSchemaEntries('options', this.meta.options, entries)
@@ -572,7 +584,7 @@ export class Command<
 
     action<Handler extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         handler: Handler | string,
-    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & { handler: Handler }>, Singleton> {
+    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & { handler: Handler }>, Singleton, Visibility, Global> {
         if (typeof handler === 'string') {
             this.handler.push(async () => handler as Awaited<ReturnType<Handler>>)
         } else {
@@ -595,8 +607,9 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }
+        }, Visibility, Global
     > {
+        this.assertScopeOpen()
         assertContextKey(name)
         assertNewKeys(this.singleton.decorator, [name], 'decorator')
         this.singleton.decorator[name] = value
@@ -607,7 +620,8 @@ export class Command<
     state<const Name extends string, Value>(
         name: NewFieldName<Name, keyof Singleton['store'] | keyof Object | '__proto__' | 'prototype' | 'constructor'>,
         value: Value,
-    ): Command<Scope, Metadata, Prettify<Omit<Singleton, 'store'> & { store: Singleton['store'] & Record<Name, Value> }>> {
+    ): Command<Scope, Metadata, Prettify<Omit<Singleton, 'store'> & { store: Singleton['store'] & Record<Name, Value> }>, Visibility, Global> {
+        this.assertScopeOpen()
         assertNewKeys(this.singleton.store, [name], 'state')
         this.singleton.store[name] = value
         return this as any
@@ -626,7 +640,7 @@ export class Command<
             derive: Singleton['derive'] & R
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }
+        }, Visibility, Global
     > {
         const handler = async (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => {
             const result = await fn(ctx)
@@ -674,7 +688,7 @@ export class Command<
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
-        }
+        }, Visibility, Global
     > {
         if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
             throw new Error('Cannot compose commands with incompatible scopes')
@@ -682,7 +696,8 @@ export class Command<
         if ((cmd as AnyCommand) === this) throw new TypeError('Cannot compose a command with itself')
         // Copying mounted instances would retain the source parent and bypass receiver policies.
         if (cmd.parent || cmd.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Compose only unmounted leaf extensions')
-        if (this.subcommands.size && cmd.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
+        if ((this.subcommands.size || this.#mounting) && cmd.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
+        this.assertScopeOpen()
         assertSchemaEntries('arguments', this.meta.arguments, [...cmd.meta.arguments])
         assertSchemaEntries('options', this.meta.options, [...cmd.meta.options])
         for (const key of Reflect.ownKeys(cmd.singleton.decorator)) assertContextKey(key)
@@ -739,15 +754,59 @@ export class Command<
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
-        }
+        }, Visibility, Global
     > {
         this.use(cmd, ...check)
         this.handler.push(...cmd.handler)
         return this as any
     }
 
+    /** Set visibility before mounting. Local is the default; global is tree-wide, not application-wide. */
+    as<const V extends LifecycleVisibility>(visibility: V): Command<Scope, Metadata, Singleton, V, Global> {
+        if (visibility !== 'local' && visibility !== 'scoped' && visibility !== 'global') throw new TypeError('Invalid lifecycle visibility')
+        if (this.subcommands.size || this.#mounting) throw new TypeError('Set lifecycle visibility before mounting children')
+        this.#visibility = visibility
+        return this as any
+    }
+
+    get visibility(): Visibility { return this.#visibility as Visibility }
+
+    private assertScopeOpen(): void {
+        if (this.#visibility !== 'local' && (this.subcommands.size || this.#mounting)) {
+            throw new TypeError('Declare exported context and lifecycle before mounting children')
+        }
+    }
+
+    private scopeSnapshot(): ScopeSnapshot {
+        return {
+            decorator: { ...this.singleton.decorator },
+            store: this.singleton.store,
+            stateKeys: Object.keys(this.singleton.store),
+            options: new Map(this.meta.options),
+            arguments: new Map(this.meta.arguments),
+            hooks: {
+                beforeHandle: [...(this.event.beforeHandle ?? [])],
+                afterHandle: [...(this.event.afterHandle ?? [])],
+                error: [...(this.event.error ?? [])],
+            },
+            resolvedGuards: [...this.resolvedGuards] as Guard<AnyYabaiContext>[],
+            finalizers: [...this.finalizers] as unknown as ScopeSnapshot['finalizers'],
+        }
+    }
+
+    private applyScopeSnapshot(snapshot: ScopeSnapshot): void {
+        Object.assign(this.singleton.decorator, snapshot.decorator)
+        bindState(this.singleton.store, snapshot.store, snapshot.stateKeys)
+        this.meta.options = new Map(snapshot.options)
+        this.meta.arguments = new Map(snapshot.arguments)
+        this.event = mergeHooks(this.event, snapshot.hooks)
+        this.resolvedGuards.push(...snapshot.resolvedGuards as unknown as Guard<YabaiContext<Scope, Metadata, Singleton>>[])
+        this.finalizers.push(...snapshot.finalizers as unknown as typeof this.finalizers)
+        this.markAllHooksDirty()
+    }
+
     mount<SubCommand extends AnyCommand>(
-        input: (SubCommand | ((sub: Command<Scope>) => SubCommand)) & ScopeAssignable<Scope, SubCommand['~Scope']>,
+        input: MountInput<Scope, Singleton, Visibility, Global, SubCommand> & ScopeAssignable<Scope, SubCommand['~Scope']>,
     ): Command<
         Scope,
         {
@@ -775,22 +834,47 @@ export class Command<
             subcommands: Singleton['subcommands'] & {
                 [K in SubCommand['~Metadata']['name']]: SubCommand
             }
-        }
+        }, Visibility, Global
     > {
-        if (this.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
-        const result = typeof input === 'function' ? input(new Command<Scope>({ scope: this.meta.scope })) : input
-        for (let current: AnyCommand | undefined = this; current; current = current.parent) {
-            if (current === result) throw new Error('Cannot mount a command onto itself or its descendant')
-        }
-        if (result.parent && result.parent !== this) throw new Error('Subcommand already has a parent')
-        if (!result.handler?.length) throw new Error('Subcommand must have a handler')
-        if (!result.meta.name) throw new Error('Subcommand must have a name')
-
-        assertScopeNarrowing(this.meta.scope, result.meta.scope)
-        if (this.subcommands.has(result.meta.name)) throw new TypeError(`Duplicate subcommand: ${result.meta.name}`)
-        result.parent = this
-        this.subcommands.set(result.meta.name, result)
-        this._subcommandsCache = null
+        if (this.#mounting) throw new TypeError('Cannot mount reentrantly on the same parent')
+        const inherited = this.#visibility === 'local' ? this.#globalSnapshot : this.scopeSnapshot()
+        const global = this.#visibility === 'global' ? inherited : this.#globalSnapshot
+        const ownAuthorization = this.resolvedGuards.some(guard => !this.#globalSnapshot?.resolvedGuards.includes(guard as Guard<AnyYabaiContext>))
+        if (ownAuthorization && this.#visibility !== 'global') throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command or global visibility')
+        if (typeof input !== 'function' && inherited) throw new TypeError('Scoped commands must be mounted with a builder callback')
+        let seed: AnyCommand | undefined
+        try {
+            let result: AnyCommand
+            if (typeof input === 'function') {
+                seed = new Command<Scope>({ scope: this.meta.scope }) as AnyCommand
+                if (inherited) seed.applyScopeSnapshot(inherited)
+                seed.#globalSnapshot = global
+                seed.parent = this
+                seed.#mountState = 'pending'
+                this.#mounting = true
+                result = (input as (child: AnyCommand) => AnyCommand)(seed)
+                if (result !== seed) throw new TypeError('Mount callback must return its supplied command builder')
+            } else {
+                result = input as AnyCommand
+                if (result.#mountState === 'pending' || result.#mountState === 'failed') throw new TypeError('Cannot mount an incomplete builder')
+            }
+            for (let current: AnyCommand | undefined = this; current; current = current.parent) {
+                if (current === result) throw new Error('Cannot mount a command onto itself or its descendant')
+            }
+            if (result.parent && result.parent !== this) throw new Error('Subcommand already has a parent')
+            if (!result.handler?.length && !result.subcommands.size) throw new Error('Subcommand must have a handler or children')
+            if (!result.meta.name) throw new Error('Subcommand must have a name')
+            assertScopeNarrowing(this.meta.scope, result.meta.scope)
+            if (this.subcommands.has(result.meta.name)) throw new TypeError(`Duplicate subcommand: ${result.meta.name}`)
+            result.parent = this
+            result.#mountState = 'attached'
+            this.subcommands.set(result.meta.name, result)
+            this._subcommandsCache = null
+        } catch (error) {
+            // A callback can leak its builder. It must not execute if registration failed.
+            if (seed) seed.#mountState = 'failed'
+            throw error
+        } finally { this.#mounting = false }
 
         return this as any
     }
@@ -845,6 +929,7 @@ export class Command<
 
         const target: AnyCommand = match.subcommand ?? this
         if (!target.acceptsScope(message.kind)) return
+        if (!target.handler.length && target.subcommands.size) return
         const context = this.buildContext(yabai, message, match, conn)
         await this.runCommand(target, context as AnyYabaiContext)
 
@@ -853,6 +938,7 @@ export class Command<
 
     private acceptsScope(kind: AnyYabaiMessage['kind']): boolean {
         for (let current: AnyCommand | undefined = this; current; current = current.parent) {
+            if (current.#mountState === 'pending' || current.#mountState === 'failed') return false
             if (current.meta.scope !== 'all' && current.meta.scope !== kind) return false
         }
         return true
@@ -860,6 +946,7 @@ export class Command<
 
     public async runCommand(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
         if (!target.acceptsScope(context.kind)) return
+        if (!target.handler.length && target.subcommands.size) return
         const ancestors: AnyCommand[] = []
         for (let current: AnyCommand | undefined = target; current; current = current.parent) ancestors.unshift(current)
         await executeCommand(target, context, {
@@ -936,6 +1023,7 @@ export class Command<
     }
 
     private pushHooks<E extends keyof HookStore>(event: E, containers: HookContainer[]): void {
+        if (event !== 'hears') this.assertScopeOpen()
         const store = (this.event[event] ??= [] as any)
         store.push(...(containers as any))
         this._dirtyHooks.add(event)
@@ -1002,3 +1090,10 @@ export class Command<
 }
 
 export type InferContext<Cmd extends AnyCommand> = YabaiContext<Cmd['~Scope'], Cmd['~Metadata'], Cmd['~Singleton']>
+
+/** Builder seed for an explicitly mounted child, with only exported fields. */
+export type ChildCommand<S extends YabaiCommandScope, T extends SingletonBase, V extends LifecycleVisibility, G extends SingletonBase | undefined> =
+    Command<S, Command<S>['~Metadata'], ChildSingleton<T, V, G>, 'local', ChildGlobal<T, V, G>>
+
+type MountInput<S extends YabaiCommandScope, T extends SingletonBase, V extends LifecycleVisibility, G extends SingletonBase | undefined, C extends AnyCommand> =
+    ((child: ChildCommand<S, T, V, G>) => C) | (V extends 'local' ? G extends undefined ? C : never : never)

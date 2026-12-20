@@ -114,3 +114,8 @@ Router benchmark, median of three rounds, indexed dispatch milliseconds per mess
 | 10,005 | 0.0096 | 0.0086 | 5.5 |
 
 The new `benchmark:lifecycle` script measures matched command execution without network or reply delivery. Median of five rounds of 10,000 executions: plain 0.00280 ms; one guard 0.00329 ms; guard + validation + authorize + quota + finalizer 0.00696 ms. These are synthetic timings and vary between runs. No additional speedup is claimed. The future compiler should use the dynamic engine as its semantic reference.
+
+
+## Follow-up in v1.6.0
+
+Global command-tree visibility now supports inherited resolved authorization, typed context and ordinary lifecycle hooks. The v1.5 leaf-only restriction still applies to newly declared non-global resolved guards. See [SCOPE.md](SCOPE.md) for the current rules.

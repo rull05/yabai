@@ -156,3 +156,16 @@ const protectedCommand = new Command()
 ```
 
 See [lifecycle and authorization](docs/LIFECYCLE.md) for the new guards, control results, rate policies, finalizers, redirect safety, migration notes and verification limitations.
+
+### Scoped lifecycle and command groups (v1.6)
+
+```ts
+const admin = new Command().name('admin').scope('group').as('global')
+    .guard(({ sender }) => sender.isAdmin())
+    .state('requests', 0)
+    .mount(child => child.name('info').action(({ store }) => String(++store.requests)))
+
+bot.register(admin)
+```
+
+`as('local' | 'scoped' | 'global')` controls ordinary declaration inheritance within a command tree, independently of message scope. Early security policies always apply to descendants. See [scoped composition and groups](docs/SCOPE.md) for visibility, shared state, group registration, migration and verification details. Reproduce the nested execution benchmark with `npm run benchmark:scope`.

@@ -164,7 +164,7 @@ type ContextBase<K extends YabaiCommandScope, M extends CommandMetadata<K>, S ex
   (K extends 'all' ? AnyYabaiMessage : YabaiMessage<Extract<K, YabaiMessageKind>>) &
   Omit<YabaiCommandMatchResult, 'subcommand' | 'args'> & {
     conn: YabaiWASocket
-    command: Command<K, M, S>
+    command: Command<K, M, S, any, any>
     yabai: Yabai
     redirect: YabaiContextRedirect
     store: S['store']
@@ -375,7 +375,7 @@ export type ScopeAssignable<ParentScope, ChildScope> = [
   : unknown
 
 export type Plugin = Yabai | ((yabai: Yabai) => any)
-export type AnyCommand = Command<any, any, any>
+export type AnyCommand = Command<any, any, any, any, any>
 export type YabaiCommandPermissions = 'all' | 'owner' | 'admin' | 'superadmin'
 
 export type CommandConfig<in out Scope extends YabaiCommandScope> = {
