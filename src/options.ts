@@ -1,3 +1,4 @@
+import { array, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect } from './schema.js'
 import type {
   Option, OptionConfig, OptionContext, OptionMetadata, Presence,
   SchemaOutput, ValidOption, ValidationIssue, YabaiSender, YabaiMessageKind,
@@ -56,6 +57,7 @@ type Check<T> = (value: T) => boolean
 export abstract class Schema<T, P extends Presence, K extends Kind> implements Option<T, P> {
   declare readonly '~Value': T
   declare readonly '~Presence': P
+  readonly async = false
   readonly meta: OptionMetadata = Object.freeze({ required: false, presence: 'optional' })
   protected readonly checks: readonly { predicate: Check<T>; message: string }[] = Object.freeze([])
   protected readonly mapMessage: (message: string) => string = message => message
@@ -108,7 +110,9 @@ export abstract class Schema<T, P extends Presence, K extends Kind> implements O
       }
       if (decoded !== undefined) {
         for (const { predicate, message } of this.checks) {
-          if (predicate(decoded) !== true) invalid('refinement', message)
+          const result = predicate(decoded)
+          if (result && typeof (result as unknown as PromiseLike<unknown>).then === 'function') { void Promise.resolve(result).catch(() => {}); throw new TypeError('Use t.refineAsync for asynchronous predicates') }
+          if (result !== true) invalid('refinement', message)
         }
       }
       return { success: true, value: decoded as SchemaOutput<T, P>, errors: [] }
@@ -121,6 +125,9 @@ export abstract class Schema<T, P extends Presence, K extends Kind> implements O
   }
 
   validate(value: unknown, config?: OptionConfig): ValidOption<SchemaOutput<T, P>> { return this.safeParse(value, config) }
+  async safeParseAsync(value: unknown, config?: OptionConfig): Promise<ValidOption<SchemaOutput<T, P>>> { return this.safeParse(value, config) }
+  async validateAsync(value: unknown, config?: OptionConfig): Promise<ValidOption<SchemaOutput<T, P>>> { return this.safeParse(value, config) }
+  async parseAsync(value: unknown, config?: OptionConfig): Promise<SchemaOutput<T, P>> { return this.parse(value, config) }
 
   parse(value: unknown, config?: OptionConfig): SchemaOutput<T, P> {
     const result = this.safeParse(value, config)
@@ -278,16 +285,35 @@ export function validateOption<T, P extends Presence>(option: Option<T, P>, valu
   return option.validate(value, config)
 }
 
+export async function validateOptionAsync<T, P extends Presence>(option: Option<T, P>, value: unknown, config?: OptionConfig): Promise<ValidOption<SchemaOutput<T, P>>> {
+  return option.async !== false && option.validateAsync ? option.validateAsync(value, config) : option.validate(value, config)
+}
+
 export function isYabaiOption(value: unknown): value is Option {
   if (!value || typeof value !== 'object') return false
   const candidate = value as Partial<Option>
   return typeof candidate.validate === 'function' && typeof candidate.type === 'string' &&
+    (candidate.async !== true || typeof candidate.validateAsync === 'function') &&
     !!candidate.meta && ['optional', 'required', 'default'].includes(candidate.meta.presence)
+}
+
+/** Metadata-only introspection; never exposes defaults or callback functions. */
+export interface SchemaDescription {
+  readonly type: string
+  readonly presence: Presence
+  readonly async: boolean
+  readonly alias?: string
+  readonly description?: string
+}
+export function describeSchema(schema: Option): SchemaDescription {
+  if (!isYabaiOption(schema)) throw new TypeError('Expected a Yabai schema')
+  return Object.freeze({ type: schema.type, presence: schema.meta.presence, async: schema.async === true || (schema.async !== false && !!schema.validateAsync), ...(schema.meta.alias === undefined ? {} : { alias: schema.meta.alias }), ...(schema.meta.description === undefined ? {} : { description: schema.meta.description }) })
 }
 
 function freeze<S>(schema: S): S { return Object.freeze(schema) }
 
 export const t = Object.freeze({
+  array, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect,
   user: UserOption.create,
   string: StringOption.create,
   int: IntegerOption.create,

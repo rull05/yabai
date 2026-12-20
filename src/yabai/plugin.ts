@@ -1,7 +1,8 @@
+import { modelEntries } from '../command/models.js'
 import type { Command } from '../command/command.js'
 import type { MacroRegistry } from '../command/macro.js'
 import type { ApplicationGlobal } from '../command/scope.js'
-import type { AnyCommand, ContextKeys, EmptySingleton, MaybePromise, NewFieldName, ReservedContextKey, SingletonBase } from '../types/index.js'
+import type { AnyCommand, ContextKeys, EmptySingleton, MaybePromise, ModelRegistry, NewFieldName, ReservedContextKey, SingletonBase } from '../types/index.js'
 
 export type ApplicationBuilder<S extends SingletonBase = EmptySingleton, M extends MacroRegistry = {}> =
     Command<'all', Command['~Metadata'], S, 'global', undefined, M>
@@ -31,6 +32,7 @@ export type PluginCompositionCheck<A extends SingletonBase, B extends SingletonB
     [IncompatibleFields<A, B> | CrossContextFields<A, B> | IncompatibleKeys<M, N>] extends [never] ? [] : [never]
 
 export type Decorated<S extends SingletonBase, K extends string, V> = Omit<S, 'decorator'> & { decorator: S['decorator'] & Record<K, V> }
+export type Modeled<S extends SingletonBase, D extends ModelRegistry> = Omit<S, 'models'> & { models: S['models'] & D }
 export type Stored<S extends SingletonBase, K extends string, V> = Omit<S, 'store'> & { store: S['store'] & Record<K, V> }
 export type PluginContext<S extends SingletonBase> = Readonly<S['decorator']> & { readonly store: S['store'] }
 export type AnyPlugin = YabaiPlugin<any, any>
@@ -123,6 +125,11 @@ export class YabaiPlugin<S extends SingletonBase = EmptySingleton, M extends Mac
 
     state<const K extends string, V>(key: NewFieldName<K, keyof S['store'] | keyof Object | 'prototype'>, value: V): YabaiPlugin<Stored<S, K, V>, M> {
         return this.copy({ extensions: Object.freeze([...this.#definition.extensions, (seed: AnyCommand) => seed.state(key as never, value)]) })
+    }
+
+    model<const D extends ModelRegistry>(definitions: D & Record<Extract<keyof D, keyof S['models']>, never>): YabaiPlugin<Modeled<S, D>, M> {
+        const snapshot = Object.freeze(Object.fromEntries(modelEntries(definitions)))
+        return this.copy({ extensions: Object.freeze([...this.#definition.extensions, (seed: AnyCommand) => seed.model(snapshot as never)]) })
     }
 
     command<const N extends string>(name: N, configure: (seed: NamedApplicationCommand<N, S, M>) => CommandDeclarationResult): YabaiPlugin<S, M> {

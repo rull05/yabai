@@ -19,6 +19,7 @@ export interface ScopeSnapshot {
     readonly decorator: Record<string, unknown>
     readonly store: Record<string, unknown>
     readonly stateKeys: readonly string[]
+    readonly models: ReadonlyMap<string, Option>
     readonly options: ReadonlyMap<string, Option>
     readonly arguments: ReadonlyMap<string, Option>
     readonly hooks: Partial<HookStore>

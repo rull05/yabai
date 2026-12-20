@@ -35,3 +35,6 @@ export { Yabai } from './yabai/yabai.js'
 export { YabaiPlugin, PluginError } from './yabai/plugin.js'
 export type { PluginErrorCode, PluginSource, PluginContext, ApplicationBuilder, ApplicationCommand, NamedApplicationCommand, PluginSingleton, PluginMacros, MergeSingleton } from './yabai/plugin.js'
 export type { ApplicationPhase } from './yabai/application.js'
+
+export { StructuredOption } from "./schema.js"
+export type { StandardSchema, ObjectInput, ObjectOutput } from "./schema.js"
