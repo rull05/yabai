@@ -112,3 +112,15 @@ Run `npm test` to build and execute the regression suite. See [foundation improv
 Command dispatch uses an indexed router for ordinary names and aliases, with a compatibility fallback for hears hooks and custom matchers. See [routing documentation](docs/ROUTER.md) for details and benchmarks.
 
 The v1.2 execution engine separates matching, context construction, validation and lifecycle execution from the fluent builder. See [execution architecture](docs/EXECUTION.md) for internal boundaries and verification.
+
+### Schema validation (v1.3)
+
+The `t` builders are immutable and infer optional, required, and defaulted values precisely. See [schema documentation and migration notes](docs/SCHEMAS.md) for the deliberately changed validation behavior and full builder API.
+
+```ts
+const count = t.int().min(1).max(100).default(10)
+const result = count.safeParse('25')
+if (result.success) console.log(result.value) // 25
+```
+
+Run `npm run test:types` for compile-time regression checks.

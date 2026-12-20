@@ -1,4 +1,4 @@
-import { MaybeArray, HookStore, Option } from "../types/index.js"
+import { MaybeArray, HookStore } from "../types/index.js"
 
 export * from './converter.js'
 export * as qrcode from './qrcode-terminal.js'
@@ -154,16 +154,7 @@ export const humanizeArray = (names: Array<string>, lastSeparator = 'or') => {
   return `${names.slice(0, -1).join(', ')} ${lastSeparator} ${names.at(-1)}`
 }
 
-export const isYabaiOption = (obj: any): obj is Option<any> => {
-  return (
-    obj &&
-    (typeof obj === 'object' || typeof obj === 'function') &&
-    'validate' in obj &&
-    typeof obj.validate === 'function' &&
-    '~Value' in obj &&
-    obj['~Value'] === null
-  )
-}
+export { isYabaiOption } from '../options.js'
 
 export function isPromise<T = unknown>(value: any): value is Promise<T> {
   return (

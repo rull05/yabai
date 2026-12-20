@@ -1,54 +1,44 @@
-import { UserOption } from '../index.js'
+import type { AnyYabaiContext, YabaiCommandScope } from './yabai.js'
 
-import {
-  AnyYabaiContext,
-  YabaiCommandScope,
-  YabaiMessageKind,
-  YabaiSender,
-} from './yabai.js'
+export type Presence = 'optional' | 'required' | 'default'
+export type SchemaOutput<T, P extends Presence> = P extends 'optional' ? T | undefined : T
+export type OptionValue<O> = O extends { readonly '~Value': infer V } ? V : never
+export type InferOption<O> = O extends { readonly '~Presence': infer P extends Presence }
+  ? SchemaOutput<OptionValue<O>, P> : never
 
-export type OptionValue<O> = O extends { '~Value': infer V } ? V : never
-
-export type OptionResultForScope<
-  Scope extends YabaiCommandScope,
-  O,
-> = O extends UserOption
-  ?
-      | YabaiSender<YabaiMessageKind<Scope>>
-      | (O extends { required: true } ? never : undefined)
-  : O extends { required: true }
-    ? OptionValue<O>
-    : OptionValue<O> | undefined
-
-export type InferOptions<
-  Scope extends YabaiCommandScope,
-  T extends Record<string, unknown>,
-> = {
-  [K in keyof T]: OptionResultForScope<Scope, T[K]>
+// User references can be private senders even in a group (non-participant mentions).
+export type OptionResultForScope<_Scope extends YabaiCommandScope, O> = InferOption<O>
+export type InferOptions<Scope extends YabaiCommandScope, T extends Record<string, unknown>> = {
+  -readonly [K in keyof T]: OptionResultForScope<Scope, T[K]>
 }
 
+export type OptionContext = Pick<AnyYabaiContext, 'mentions' | 'quoted'>
 export interface OptionConfig {
-  asFlags?: boolean
-  args?: {
-    position: number
-    value?: string
-  }
-}
-
-export interface Option<C extends AnyYabaiContext> {
-  '~Value': unknown
-  meta: OptionMetadata
-  validate(ctx: C, opts?: OptionConfig): ValidOption<any>
+  readonly context?: OptionContext
 }
 
 export interface OptionMetadata {
-  alias?: string
-  default?: any
-  description?: string
-  required: boolean
+  readonly alias?: string
+  readonly default?: unknown
+  readonly description?: string
+  readonly required: boolean
+  readonly presence: Presence
 }
 
-export type ValidOption<T> = {
-  value?: T
-  errors: Error[]
+export interface ValidationIssue {
+  readonly code: string
+  readonly message: string
+  readonly path: readonly string[]
+}
+
+export type ValidOption<T> =
+  | { readonly success: true; readonly value: T; readonly errors: readonly [] }
+  | { readonly success: false; readonly value?: never; readonly errors: readonly [ValidationIssue, ...ValidationIssue[]] }
+
+export interface Option<T = unknown, P extends Presence = Presence> {
+  readonly '~Value': T
+  readonly '~Presence': P
+  readonly type: string
+  readonly meta: OptionMetadata
+  validate(value: unknown, config?: OptionConfig): ValidOption<SchemaOutput<T, P>>
 }

@@ -83,7 +83,7 @@ test('required options, composed option groups, and positional boolean', async (
     .action(ctx => `${ctx.options.count}/${ctx.options.verbose}/${ctx.args.enabled}`)
   const invalid = message('flags true')
   await execute(cmd, invalid)
-  assert.match(invalid.replies[0].text, /Missing required flag --count/)
+  assert.match(invalid.replies[0].text, /--count: Value is required/)
   const valid = message('flags --count -2 --verbose true false')
   await execute(cmd, valid)
   assert.deepEqual(valid.replies, [{ text: '-2/true/false' }])
