@@ -107,4 +107,6 @@ Yabai is designed as a thin, expressive layer over Baileys. It focuses on making
 
 ## Development and tests
 
-Run `npm test` to build and execute the regression suite. See [IMPROVEMENTS.md](IMPROVEMENTS.md) for behavior changes and verification details.
+Run `npm test` to build and execute the regression suite. See [foundation improvements](docs/IMPROVEMENTS.md) for behavior changes and verification details.
+
+Command dispatch uses an indexed router for ordinary names and aliases, with a compatibility fallback for hears hooks and custom matchers. See [routing documentation](docs/ROUTER.md) for details and benchmarks.

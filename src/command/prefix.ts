@@ -33,3 +33,12 @@ export function sortPrefixesDesc(list: string[]): string[] {
 export function buildPrefixCacheKey(input: MaybeArray<string>): string {
   return JSON.stringify(normalizePrefixes(input))
 }
+/** Shared by the router and the authoritative matcher; longest prefix wins. */
+export function matchCommandHead(text: string, prefixes: readonly string[]) {
+  if (!text) return null
+  const usedPrefix = prefixes.find(prefix => text.startsWith(prefix))
+  if (usedPrefix === undefined) return null
+  const afterPrefix = text.slice(usedPrefix.length).trimStart()
+  const commandCandidate = /^\S+/.exec(afterPrefix)?.[0]
+  return commandCandidate ? { usedPrefix, afterPrefix, commandCandidate } : null
+}
