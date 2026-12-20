@@ -18,7 +18,7 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
   pushName?: string
 
   constructor(
-    yabai: Yabai,
+    yabai: Yabai<any, any>,
     chat: GroupChat,
     { id, pn }: IdEntry,
     message: WAMessage,

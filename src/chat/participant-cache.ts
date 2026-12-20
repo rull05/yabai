@@ -13,7 +13,7 @@ export type ParticipantIndex = {
 const cache = new WeakMap<GroupMetadata, ParticipantIndex>()
 
 export const getParticipantIndex = (
-  yabai: Yabai,
+  yabai: Yabai<any, any>,
   metadata: GroupMetadata,
 ): ParticipantIndex => {
   const cached = cache.get(metadata)

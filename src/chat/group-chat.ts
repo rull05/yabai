@@ -32,10 +32,10 @@ export class GroupChat implements YabaiChat<'group'> {
   bot: YabaiSender<'group'>
 
   protected _conn: WASocket
-  protected _yabai: Yabai
+  protected _yabai: Yabai<any, any>
   #groupMetadata: GroupMetadata
 
-  constructor(yabai: Yabai, conn: WASocket, { id, pn }: IdEntry, message: WAMessage) {
+  constructor(yabai: Yabai<any, any>, conn: WASocket, { id, pn }: IdEntry, message: WAMessage) {
     this._yabai = yabai
     this._conn = conn
     this.id = id

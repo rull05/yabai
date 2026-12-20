@@ -12,13 +12,13 @@ export function redirectPath(message: object, target: AnyCommand): readonly AnyC
 
 type RedirectAccess = {
     acceptsScope(command: AnyCommand, kind: AnyYabaiMessage['kind']): boolean
-    buildContext(command: AnyCommand, yabai: Yabai, msg: AnyYabaiMessage, match: YabaiCommandMatchResult, conn: WASocket): AnyYabaiContext
+    buildContext(command: AnyCommand, yabai: Yabai<any, any>, msg: AnyYabaiMessage, match: YabaiCommandMatchResult, conn: WASocket): AnyYabaiContext
 }
 
 /** Construct the target context on the supplied per-dispatch message clone. */
 export function buildContext(
     target: AnyCommand,
-    yabai: Yabai,
+    yabai: Yabai<any, any>,
     msg: AnyYabaiMessage,
     match: YabaiCommandMatchResult,
     conn: WASocket,
@@ -38,7 +38,7 @@ export function buildContext(
 }
 
 export function createRedirectFunction(
-    yabai: Yabai,
+    yabai: Yabai<any, any>,
     msg: AnyYabaiMessage,
     cmdMatch: YabaiCommandMatchResult,
     conn: WASocket,
@@ -47,6 +47,9 @@ export function createRedirectFunction(
 ): YabaiContextRedirect {
     return async (targetCommand, modifications = {}) => {
         // Keep the previous scope-mismatch no-op for compatibility; never execute the target.
+        if (typeof yabai.isCommandAllowed === 'function' && !yabai.isCommandAllowed(targetCommand)) {
+            throw new ExecutionError('INVALID_POLICY', 'Redirect target is outside the application policy tree')
+        }
         if (!access.acceptsScope(targetCommand, msg.kind)) return
         if (path.includes(targetCommand)) throw new ExecutionError('REDIRECT_CYCLE', 'Command redirect cycle detected')
         if (path.length >= MAX_REDIRECT_DEPTH) throw new ExecutionError('REDIRECT_DEPTH', 'Command redirect depth exceeded')
