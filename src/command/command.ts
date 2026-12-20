@@ -1,6 +1,7 @@
-import { AnyMessageContent, WASocket } from 'baileys'
+import type { WASocket } from 'baileys'
 
-import { EMPTY_STRING, Yabai, validateOption, ValidationError } from '../index.js'
+import { EMPTY_STRING } from '../constants.js'
+import type { Yabai } from '../yabai/yabai.js'
 import type {
     AnyCommand,
     AnyYabaiContext,
@@ -14,7 +15,6 @@ import type {
     YabaiCommandHears,
     YabaiCommandMatchResult,
     YabaiCommandOnError,
-    YabaiCommandPermissions,
     YabaiCommandScope,
     YabaiContext,
     YabaiContextRedirect,
@@ -25,9 +25,7 @@ import type {
     SingletonBase,
 } from '../types/index.js'
 import {
-    isYabaiOption,
     isPlainObject,
-    isPromise,
     mergeDeep,
     mergeHooks,
     mergeMeta,
@@ -35,42 +33,17 @@ import {
     normalizeArray,
 } from '../utils/index.js'
 
-import { parseFlags } from '../utils/flags.js'
-
-import { createHookContainers, mergeHookResult, SUB_HOOK_EVENTS } from './hooks.js'
-import { buildPrefixCacheKey, matchCommandHead, NO_PREFIX_LIST, normalizePrefixes, sortPrefixesDesc } from './prefix.js'
+import { createHookContainers, PRIORITY, SUB_HOOK_EVENTS } from './hooks.js'
+import { buildPrefixCacheKey, NO_PREFIX_LIST, normalizePrefixes, sortPrefixesDesc } from './prefix.js'
 import { invalidateRouting } from './routing-state.js'
 import type { RoutingInfo } from './routing-state.js'
 import type { PrefixCache } from './prefix.js'
-import { isResponse } from './response.js'
-
-const WHITESPACE_RE = /\s+/
-const parsedFlags = new WeakMap<object, ReturnType<typeof parseFlags>>()
-
-
-const PRIORITY = {
-    DERIVE: 1,
-    OPTIONS: 2,
-    ARGUMENTS: 3,
-    RESOLVE: 4,
-    BEFORE_ACTION: 5,
-} as const
-
-interface RuntimeMetadata<Scope extends YabaiCommandScope> {
-    prefix: MaybeArray<string> | false
-    pattern: RegExp | undefined
-    name: string
-    description: string
-    category: string
-    tags: Set<string>
-    aliases: Set<string>
-    scope: Scope
-    scopeHint?: string
-    usage: Set<string>
-    permissions: Set<YabaiCommandPermissions>
-    options: Map<string, Option<any>>
-    arguments: Map<string, Option<any>>
-}
+import { sendCommandResponse } from './response.js'
+import type { RuntimeMetadata } from './metadata.js'
+import { matchCommand } from './matcher.js'
+import { buildContext, createRedirectFunction } from './context.js'
+import { executeCommand, processHearsHooks } from './executor.js'
+import { createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
     const in out Scope extends YabaiCommandScope = 'all',
@@ -514,31 +487,7 @@ export class Command<
 
         entries.forEach(([name, option]) => this.meta.arguments.set(name, option))
 
-        const handler = (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
-            const data: Record<string, unknown> = {}
-            const positions = Array.from(ctx.command.meta.arguments.keys())
-
-            for (let i = 0; i < entries.length; i++) {
-                const [name, option] = entries[i]
-                const position = positions.indexOf(name)
-                const rawValue = ctx.args[position]
-
-                if (isYabaiOption(option)) {
-                    const validated = validateOption(option as any, rawValue, ctx as any, {
-                        args: { position, value: rawValue },
-                    })
-                    if (validated.errors.length > 0) {
-                        throw new ValidationError(validated.errors.map((e: any) => e.message).join('\n'))
-                    }
-                    if (validated.value !== undefined) data[name] = validated.value
-                    // @ts-ignore
-                } else if (option && typeof (option as any).parse === 'function') {
-                    //  @ts-ignore
-                    data[name] = option.parse(rawValue)
-                }
-            }
-            return { args: data }
-        }
+        const handler = createArgumentValidator<Scope, Metadata, Singleton>(entries)
 
         this.pushHooks('beforeHandle', createHookContainers(handler, 'arguments', PRIORITY.ARGUMENTS))
         return this as any
@@ -564,48 +513,7 @@ export class Command<
         const entries = Object.entries(options) as [string, Option<any>][]
         entries.forEach(([name, flag]) => this.meta.options.set(name, flag))
 
-        const handler = (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
-            let parsed = parsedFlags.get(ctx)
-            if (!parsed) {
-                parsed = parseFlags(ctx.query, Object.fromEntries(ctx.command.meta.options))
-                parsedFlags.set(ctx, parsed)
-            }
-            const { flags, rest, errors } = parsed
-            if (errors.length > 0) {
-                throw new Error(`Flag parsing errors:\n${errors.join('\n')}`)
-            }
-
-            const validatedFlags: Record<string, unknown> = {}
-
-            for (const [name, flag] of entries) {
-                if (flags[name] !== undefined) {
-                    if (isYabaiOption(flag)) {
-                        const raw = flags[name]
-                        const validated = validateOption(flag as any, raw, ctx as any, {
-                            asFlags: true,
-                            args: { position: -1, value: typeof raw === 'string' ? raw : undefined },
-                        })
-                        if (validated?.errors.length > 0) {
-                            const errorMsg = validated.errors.map((e) => e.message).join(', ')
-                            throw new ValidationError(`Invalid value for --${name}: ${errorMsg}`)
-                        }
-                        if (validated && validated.value !== undefined) {
-                            validatedFlags[name] = validated.value
-                        }
-                    }
-                } else if (flag.meta?.default !== undefined) {
-                    validatedFlags[name] = flag.meta.default
-                } else if (flag.meta?.required) {
-                    throw new ValidationError(`Missing required flag --${name}`)
-                }
-            }
-            // @ts-ignore
-            ctx.query = rest.join(' ')
-            // @ts-ignore
-            ctx.args = [...rest]
-
-            return { options: validatedFlags }
-        }
+        const handler = createOptionValidator<Scope, Metadata, Singleton>(entries)
 
         this.pushHooks('beforeHandle', createHookContainers(handler, 'options', PRIORITY.OPTIONS))
         return this as any
@@ -851,7 +759,7 @@ export class Command<
         if (!this.acceptsScope(message.kind)) return
 
         // Hears hooks can consume the message before command matching
-        if (await this.processHearsHooks(message)) return
+        if (await processHearsHooks(message, this.getHooks('hears'))) return
 
         const match = this.matchCommand(message, prefix)
         if (!match) return
@@ -873,14 +781,10 @@ export class Command<
 
     public async runCommand(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
         if (!target.acceptsScope(context.kind)) return
-        try {
-            parsedFlags.delete(context)
-            if (await this.runBeforeHooks(target, context)) return
-            const results = await this.runHandlers(target, context)
-            await this.runAfterHooks(target, context, results)
-        } catch (err) {
-            await this.handleError(target, context, err)
-        }
+        await executeCommand(target, context, {
+            getHooks: event => target.getHooks(event),
+            respond: (ctx, result) => target.maybeResponse(ctx, result),
+        })
     }
 
     protected buildContext(
@@ -890,90 +794,18 @@ export class Command<
         conn: WASocket,
     ): YabaiContext<Scope, Metadata, Singleton> {
         const target: AnyCommand = cmdMatch.subcommand ?? this
-
-        return Object.assign(
-            msg,
-            cmdMatch,
-            {
-                conn,
-                command: target,
-                yabai,
-                redirect: target.createRedirectFunction(yabai, msg.clone() as AnyYabaiMessage, cmdMatch, conn),
-                store: target.store,
-                options: {},
-                subcommands: target.getSubcommands(),
-            },
-            target.decorator,
+        return buildContext(target, yabai, msg, cmdMatch, conn,
+            target.createRedirectFunction(yabai, msg.clone() as AnyYabaiMessage, cmdMatch, conn),
         ) as unknown as YabaiContext<Scope, Metadata, Singleton>
     }
 
-
-    private matchCommand(
-        msg: AnyYabaiMessage,
-        globalPrefix: MaybeArray<string>,
-    ): YabaiCommandMatchResult | null {
+    private matchCommand(msg: AnyYabaiMessage, globalPrefix: MaybeArray<string>): YabaiCommandMatchResult | null {
         const pattern = this.#metadata.pattern
         if (!pattern) return null
-
-        const head = matchCommandHead(String(msg.text ?? ''), this.resolvePrefixes(globalPrefix))
-        if (!head) return null
-        const { usedPrefix, afterPrefix, commandCandidate } = head
-
-        pattern.lastIndex = 0
-        const patternMatch = pattern.exec(commandCandidate)
-        if (!patternMatch) return null
-
-        const parts = afterPrefix.trimEnd().split(WHITESPACE_RE)
-        parts.shift()
-        const { command: targetCommand, consumed } = this.matchSubcommands(this, parts)
-
-        const commandPath = [commandCandidate, ...consumed].join(' ')
-        const fullCommand = usedPrefix + commandPath
-        // Track the actual consumed text, including repeated whitespace.
-        let queryStart = 0
-        for (let i = 0; i <= consumed.length; i++) {
-            const token = /^\s*\S+/.exec(afterPrefix.slice(queryStart))
-            queryStart += token?.[0].length ?? 0
-        }
-
-        return {
-            used: {
-                prefix: usedPrefix,
-                command: commandPath,
-                fullCommand,
-                parent: {
-                    prefix: usedPrefix,
-                    command: commandCandidate,
-                    fullCommand: usedPrefix + commandCandidate,
-                },
-            },
-            match: patternMatch,
-            args: parts,
-            query: afterPrefix.slice(queryStart).trimStart(),
-            subcommand: targetCommand !== this ? targetCommand : undefined,
-        }
-    }
-
-
-    private matchSubcommands(
-        cmd: AnyCommand,
-        args: string[],
-    ): { command: AnyCommand; consumed: string[] } {
-        let current = cmd
-        const consumed: string[] = []
-        let i = 0
-
-        while (i < args.length) {
-            const next = current.subcommands.get(args[i]!)
-            if (!next) break
-            consumed.push(args[i]!)
-            current = next
-            i++
-        }
-
-        if (i > 0) args.splice(0, i)
-
-        return { command: current, consumed }
+        return matchCommand(
+            this, msg, pattern, this.resolvePrefixes(globalPrefix),
+            (command, name) => command.subcommands.get(name),
+        )
     }
 
     // =========================================================================
@@ -981,21 +813,7 @@ export class Command<
     // =========================================================================
 
     protected async maybeResponse(ctx: YabaiContext<any, any, any>, result: unknown): Promise<void> {
-        if (isPromise(result)) result = await result
-
-        if (typeof result === 'string') {
-            await ctx.reply({ text: result })
-            return
-        }
-
-        if (Array.isArray(result)) {
-            for (const item of result) {
-                await this.maybeResponse(ctx, item)
-            }
-            return
-        }
-
-        if (isResponse(result)) await ctx.reply(result)
+        await sendCommandResponse(ctx, result, (context, item) => this.maybeResponse(context, item))
     }
 
     on<Event extends keyof HookStore>(
@@ -1039,132 +857,16 @@ export class Command<
         if (event === 'hears' && containers.length) this.routingChanged()
     }
 
-    private async processHearsHooks(message: AnyYabaiMessage): Promise<boolean> {
-        const hooks = this.getHooks('hears')
-        if (!hooks) return false
-
-        for (const { fn } of hooks) {
-            if (await fn(message)) return true
-        }
-        return false
-    }
-
-
-    private async runBeforeHooks(target: AnyCommand, context: AnyYabaiContext): Promise<boolean> {
-        const hooks = target.getHooks('beforeHandle')
-        if (!hooks) return false
-
-        for (const { fn, subType } of hooks) {
-            const result = await fn(context)
-
-            if (!subType) {
-                if (result) {
-                    await target.maybeResponse(context, result)
-                    return true
-                }
-                continue
-            }
-
-            if (isPlainObject(result)) {
-                mergeHookResult(context, result, subType)
-            }
-        }
-        return false
-    }
-
-    private async runHandlers(target: AnyCommand, context: AnyYabaiContext): Promise<unknown[]> {
-        const handlers = target.handler
-        if (!handlers?.length) {
-            context.conn?.logger?.warn(
-                { command: target.meta.name || '(unnamed)' },
-                'command matched but has no handler',
-            )
-            return []
-        }
-
-        const results: unknown[] = []
-        for (const handler of handlers) {
-            const result = await handler(context)
-            await target.maybeResponse(context, result)
-            results.push(result)
-        }
-        return results
-    }
-
-    private async runAfterHooks(
-        target: AnyCommand,
-        context: AnyYabaiContext,
-        results: unknown[],
-    ): Promise<void> {
-        const hooks = target.getHooks('afterHandle')
-        if (!hooks) return
-
-        const ctxWithResult = Object.assign(context, { result: results })
-        for (const { fn } of hooks) {
-            const afterResult = await fn(ctxWithResult)
-            await target.maybeResponse(context, afterResult)
-        }
-    }
-
-    private async handleError(
-        target: AnyCommand,
-        context: AnyYabaiContext,
-        err: unknown,
-    ): Promise<void> {
-        const error = err instanceof Error ? err : new Error(String(err))
-        const handlers = target.getHooks('error')
-
-        if (handlers?.length) {
-            for (const { fn } of handlers) {
-                const result = await fn(context, error)
-                await target.maybeResponse(context, result)
-            }
-        } else {
-            context.conn?.logger?.error(
-                { err: error, command: target.meta.name || '(unnamed)' },
-                'unhandled command error',
-            )
-        }
-    }
-
-
     private createRedirectFunction(
         yabai: Yabai,
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
         conn: WASocket,
     ): YabaiContextRedirect {
-        return async (targetCommand, modifications = {}) => {
-            if (!targetCommand.acceptsScope(msg.kind)) return
-            const redirectMatch: YabaiCommandMatchResult = {
-                used: {
-                    prefix: cmdMatch.used.prefix,
-                    command: targetCommand.meta.name,
-                    fullCommand: cmdMatch.used.prefix + targetCommand.meta.name,
-                    parent: cmdMatch.used.parent,
-                },
-                match: [targetCommand.meta.name] as RegExpExecArray,
-                args: modifications.args ?? cmdMatch.args,
-                query: modifications.query ?? cmdMatch.query,
-                subcommand: undefined,
-            }
-
-            const filteredMods = Object.fromEntries(
-                Object.entries(modifications).filter(
-                    ([key]) => !['args', 'query', 'match', 'used', 'subcommand'].includes(key),
-                ),
-            )
-
-            const newMessage = msg.clone({
-                text: modifications.text ?? msg.text,
-                ...filteredMods,
-            })
-
-            const redirectCtx = targetCommand.buildContext(yabai, newMessage, redirectMatch, conn)
-            Object.assign(redirectCtx, modifications)
-
-            await targetCommand.runCommand(targetCommand, redirectCtx as AnyYabaiContext)
-        }
+        return createRedirectFunction(yabai, msg, cmdMatch, conn, {
+            acceptsScope: (command, kind) => command.acceptsScope(kind),
+            buildContext: (command, bot, message, match, socket) => command.buildContext(bot, message, match, socket) as AnyYabaiContext,
+        })
     }
 
     private resolvePrefixes(globalPrefix: MaybeArray<string>): readonly string[] {
