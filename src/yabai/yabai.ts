@@ -157,7 +157,7 @@ export class Yabai extends EventEmitter {
       const prefix = this.config.prefix
 
       await Promise.all(
-        Array.from(this.commands.values(), async ({ cmd }) => {
+        this.#registry.resolve(String(msg.text ?? ''), prefix).map(async (cmd) => {
           try {
             await cmd.handle(this, msg.clone() as AnyYabaiMessage, conn, prefix)
           } catch (err) {

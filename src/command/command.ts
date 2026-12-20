@@ -38,7 +38,9 @@ import {
 import { parseFlags } from '../utils/flags.js'
 
 import { createHookContainers, mergeHookResult, SUB_HOOK_EVENTS } from './hooks.js'
-import { buildPrefixCacheKey, NO_PREFIX_LIST, normalizePrefixes, sortPrefixesDesc } from './prefix.js'
+import { buildPrefixCacheKey, matchCommandHead, NO_PREFIX_LIST, normalizePrefixes, sortPrefixesDesc } from './prefix.js'
+import { invalidateRouting } from './routing-state.js'
+import type { RoutingInfo } from './routing-state.js'
 import type { PrefixCache } from './prefix.js'
 import { isResponse } from './response.js'
 
@@ -53,6 +55,22 @@ const PRIORITY = {
     RESOLVE: 4,
     BEFORE_ACTION: 5,
 } as const
+
+interface RuntimeMetadata<Scope extends YabaiCommandScope> {
+    prefix: MaybeArray<string> | false
+    pattern: RegExp | undefined
+    name: string
+    description: string
+    category: string
+    tags: Set<string>
+    aliases: Set<string>
+    scope: Scope
+    scopeHint?: string
+    usage: Set<string>
+    permissions: Set<YabaiCommandPermissions>
+    options: Map<string, Option<any>>
+    arguments: Map<string, Option<any>>
+}
 
 export class Command<
     const in out Scope extends YabaiCommandScope = 'all',
@@ -85,20 +103,79 @@ export class Command<
     // ---------------------------------------------------------------------------
     // Metadata
     // ---------------------------------------------------------------------------
-    meta: {
-        prefix: MaybeArray<string> | false
-        pattern: RegExp | undefined
-        name: string
-        description: string
-        category: string
-        tags: Set<string>
-        aliases: Set<string>
-        scope: Scope
-        scopeHint?: string
-        usage: Set<string>
-        permissions: Set<YabaiCommandPermissions>
-        options: Map<string, Option<any>>
-        arguments: Map<string, Option<any>>
+    #metadata!: RuntimeMetadata<Scope>
+    #metadataView!: RuntimeMetadata<Scope>
+    #exactNames: readonly string[] | null = Object.freeze([])
+    #externalMetadata = false
+    #routingObserved = false
+
+    get meta(): RuntimeMetadata<Scope> { return this.#metadataView }
+
+    set meta(value: RuntimeMetadata<Scope>) {
+        // An externally retained object can be mutated without going through us.
+        this.#externalMetadata = true
+        this.#exactNames = null
+        this.#metadata = value
+        this.#metadataView = value
+        this.routingChanged()
+    }
+
+    private routingChanged(): void {
+        if (this.#routingObserved) invalidateRouting()
+    }
+
+    private setMetadata(value: RuntimeMetadata<Scope>): void {
+        this.#metadata = value
+        const exposePattern = () => {
+            if (this.#metadata === value && this.#exactNames !== null && value.pattern) {
+                // RegExp objects are mutable (e.g. compile/exec). Once exposed,
+                // use the normal matcher rather than assuming literal semantics.
+                this.#exactNames = null
+                this.routingChanged()
+            }
+        }
+        this.#metadataView = new Proxy(value, {
+            get: (target, key, receiver) => {
+                if (key === 'pattern') exposePattern()
+                return Reflect.get(target, key, receiver)
+            },
+            getOwnPropertyDescriptor: (target, key) => {
+                if (key === 'pattern') exposePattern()
+                return Reflect.getOwnPropertyDescriptor(target, key)
+            },
+            set: (target, key, next) => {
+                const ok = Reflect.set(target, key, next)
+                if (ok && target === this.#metadata && (key === 'prefix' || key === 'pattern')) {
+                    if (key === 'pattern') this.#exactNames = null
+                    this.routingChanged()
+                }
+                return ok
+            },
+            defineProperty: (target, key, descriptor) => {
+                const ok = Reflect.defineProperty(target, key, descriptor)
+                if (ok && target === this.#metadata && (key === 'prefix' || key === 'pattern')) {
+                    this.#externalMetadata = true
+                    this.routingChanged()
+                }
+                return ok
+            },
+            deleteProperty: (target, key) => {
+                const ok = Reflect.deleteProperty(target, key)
+                if (ok && target === this.#metadata && (key === 'prefix' || key === 'pattern')) {
+                    this.#externalMetadata = true
+                    this.routingChanged()
+                }
+                return ok
+            },
+        })
+    }
+
+    /** @internal Null means dispatch through the original command matcher. */
+    getRoutingInfo(): RoutingInfo | null {
+        this.#routingObserved = true
+        if (this.#externalMetadata || this.#exactNames === null || this.event.hears?.length ||
+            Object.getPrototypeOf(this) !== Command.prototype || this.handle !== Command.prototype.handle) return null
+        return { prefix: this.#metadata.prefix, names: this.#exactNames }
     }
 
     // ---------------------------------------------------------------------------
@@ -114,14 +191,20 @@ export class Command<
     // ---------------------------------------------------------------------------
     // Caches
     // ---------------------------------------------------------------------------
-    private _localPrefixCache: readonly string[] | null = null
+    private _localPrefixCache: PrefixCache | null = null
     private _globalPrefixCache: PrefixCache | null = null
     private _displayCache: string | null = null
     private _subcommandsCache: Singleton['subcommands'] | null = null
     private _dirtyHooks = new Set<keyof HookStore>()
 
     constructor(config: Partial<CommandConfig<Scope>> = {}) {
-        this.meta = {
+        // Preserve the original enumerable own metadata property.
+        Object.defineProperty(this, 'meta', {
+            ...Object.getOwnPropertyDescriptor(Command.prototype, 'meta'),
+            enumerable: true,
+            configurable: false,
+        })
+        this.setMetadata({
             name: EMPTY_STRING,
             description: EMPTY_STRING,
             category: EMPTY_STRING,
@@ -134,7 +217,7 @@ export class Command<
             aliases: new Set(),
             options: new Map(),
             arguments: new Map(),
-        }
+        })
     }
 
     get decorator(): Singleton['decorator'] {
@@ -170,7 +253,9 @@ export class Command<
         Singleton
     > {
         this.meta.name = name
-        this.meta.pattern = mergePattern(name, ...this.meta.aliases)
+        this.#metadata.pattern = mergePattern(name, ...this.meta.aliases)
+        this.#exactNames = Object.freeze([...new Set([name, ...this.meta.aliases])])
+        this.routingChanged()
         this.invalidateDisplayCache()
         return this as any
     }
@@ -289,7 +374,9 @@ export class Command<
         Singleton
     > {
         aliases.forEach((a) => this.meta.aliases.add(a))
-        this.meta.pattern = mergePattern(this.meta.pattern, ...aliases)
+        this.#metadata.pattern = mergePattern(this.#metadata.pattern, ...aliases)
+        if (this.#exactNames !== null) this.#exactNames = Object.freeze([...new Set([...this.#exactNames, ...aliases])])
+        this.routingChanged()
         return this as any
     }
 
@@ -628,9 +715,13 @@ export class Command<
             throw new Error('Cannot compose commands with incompatible scopes')
         }
         // Keep the receiving command’s routing identity and merge extension data.
-        const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions } = this.meta
-        this.meta = mergeMeta(this.meta, cmd.meta)
-        Object.assign(this.meta, { name, pattern, prefix, scope: scope === 'all' ? cmd.meta.scope : scope, scopeHint, description, aliases, usage, permissions })
+        const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions } = this.#metadata
+        const merged = mergeMeta(this.#metadata, cmd.#metadata)
+        Object.assign(merged, { name, pattern, prefix, scope: scope === 'all' ? cmd.meta.scope : scope, scopeHint, description, aliases, usage, permissions })
+        if (this.#externalMetadata) this.#exactNames = null
+        this.#externalMetadata = false
+        this.setMetadata(merged)
+        this.routingChanged()
         this._localPrefixCache = null
         this._globalPrefixCache = null
         this.invalidateDisplayCache()
@@ -821,28 +912,18 @@ export class Command<
         msg: AnyYabaiMessage,
         globalPrefix: MaybeArray<string>,
     ): YabaiCommandMatchResult | null {
-        if (!this.meta.pattern) return null
+        const pattern = this.#metadata.pattern
+        if (!pattern) return null
 
-        const text = String(msg.text ?? '')
-        if (!text) return null
+        const head = matchCommandHead(String(msg.text ?? ''), this.resolvePrefixes(globalPrefix))
+        if (!head) return null
+        const { usedPrefix, afterPrefix, commandCandidate } = head
 
-        const prefixes = this.resolvePrefixes(globalPrefix)
-        if (!prefixes.length) return null
-
-        const usedPrefix = prefixes.find((p) => text.startsWith(p))
-        if (usedPrefix === undefined) return null
-
-        const afterPrefix = text.slice(usedPrefix.length).trimStart()
-        if (!afterPrefix) return null
-
-        const parts = afterPrefix.trimEnd().split(WHITESPACE_RE)
-        const commandCandidate = parts[0]
-        if (!commandCandidate) return null
-
-        this.meta.pattern.lastIndex = 0
-        const patternMatch = this.meta.pattern.exec(commandCandidate)
+        pattern.lastIndex = 0
+        const patternMatch = pattern.exec(commandCandidate)
         if (!patternMatch) return null
 
+        const parts = afterPrefix.trimEnd().split(WHITESPACE_RE)
         parts.shift()
         const { command: targetCommand, consumed } = this.matchSubcommands(this, parts)
 
@@ -955,6 +1036,7 @@ export class Command<
         const store = (this.event[event] ??= [] as any)
         store.push(...(containers as any))
         this._dirtyHooks.add(event)
+        if (event === 'hears' && containers.length) this.routingChanged()
     }
 
     private async processHearsHooks(message: AnyYabaiMessage): Promise<boolean> {
@@ -1086,7 +1168,7 @@ export class Command<
     }
 
     private resolvePrefixes(globalPrefix: MaybeArray<string>): readonly string[] {
-        const localPrefix = this.meta.prefix
+        const localPrefix = this.#metadata.prefix
 
         if (localPrefix === false) {
             return NO_PREFIX_LIST as string[]
@@ -1100,10 +1182,11 @@ export class Command<
     }
 
     private getLocalPrefixes(localPrefix: MaybeArray<string>): readonly string[] {
-        if (this._localPrefixCache) return this._localPrefixCache
-
-        this._localPrefixCache = sortPrefixesDesc([...normalizePrefixes(localPrefix)])
-        return this._localPrefixCache
+        const key = buildPrefixCacheKey(localPrefix)
+        if (this._localPrefixCache?.key === key) return this._localPrefixCache.result
+        const result = sortPrefixesDesc(normalizePrefixes(localPrefix))
+        this._localPrefixCache = { key, result }
+        return result
     }
 
     private getGlobalPrefixes(globalPrefix: MaybeArray<string>): readonly string[] {

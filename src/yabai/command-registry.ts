@@ -2,16 +2,22 @@ import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { Command } from '../command/command.js'
-import type { AnyCommand, MaybePromise, Logger } from '../types/index.js'
+import type { AnyCommand, MaybePromise, Logger, MaybeArray } from '../types/index.js'
 import { pathToFileURL } from 'node:url'
 
+import { CommandMap } from './command-map.js'
+import { CommandRouter } from '../command/router.js'
+export type { CommandEntry } from './command-map.js'
 
 const LOADABLE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'])
 
-export type CommandEntry = { cmd: AnyCommand; filepath?: string }
-
 export class CommandRegistry {
-  readonly commands = new Map<string, CommandEntry>()
+  readonly commands = new CommandMap()
+  #router = new CommandRouter(this.commands)
+
+  resolve(text: string, prefix: MaybeArray<string>): AnyCommand[] {
+    return this.#router.resolve(text, prefix)
+  }
 
   #filepathToNames = new Map<string, Set<string>>()
   #revision = 0
@@ -29,7 +35,7 @@ export class CommandRegistry {
       if (!names?.size) this.#filepathToNames.delete(previous.filepath)
     }
     this.logger.info(`Registering command ${name}`)
-    this.commands.set(name, { cmd, filepath })
+    this.commands.setRegistered(name, cmd, filepath)
     if (filepath) {
       const names = this.#filepathToNames.get(filepath) ?? new Set<string>()
       names.add(name)
