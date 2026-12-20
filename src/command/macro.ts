@@ -1,5 +1,5 @@
 import type {
-    CommandMetadata, EmptySingleton, InferOptions, MaybePromise, Option, ReservedContextKey,
+    CommandMetadata, EmptySingleton, InferOptions, MaybePromise, ModelReference, ModelRegistry, ResolveModels, ReservedContextKey,
     SingletonBase, YabaiCommandAfterHandler, YabaiCommandHandler, YabaiCommandOnError,
     YabaiCommandScope, YabaiContext, YabaiDeriveContext, YabaiErrorContext,
 } from '../types/index.js'
@@ -14,8 +14,8 @@ export type MacroExpansion<S extends YabaiCommandScope, M extends CommandMetadat
     configure?: MacroConfig<R>
     decorator?: Record<string, unknown>
     state?: Record<string, unknown>
-    arguments?: Record<string, Option>
-    options?: Record<string, Option>
+    arguments?: Record<string, ModelReference<T['models']>>
+    options?: Record<string, ModelReference<T['models']>>
     derive?: (ctx: YabaiDeriveContext<S, M, T>) => MaybePromise<Record<string, unknown> | ExecutionControl>
     resolve?: (ctx: YabaiContext<S, M, T>) => MaybePromise<Record<string, unknown> | ExecutionControl>
     guard?: Guard<PolicyContext<S>>
@@ -48,16 +48,16 @@ export type MacroDefinitionCheck<D extends MacroRegistry, R extends MacroRegistr
 }
 type Expansion<R extends MacroRegistry, K extends keyof R> = ReturnType<R[K]>
 type EffectKeys = 'decorator' | 'store' | 'arguments' | 'options' | 'derive' | 'resolve'
-type OutputField<E, K extends EffectKeys> = K extends 'store' ? KnownFields<Field<E, 'state'>> :
+type OutputField<E, K extends EffectKeys, Models extends ModelRegistry = {}> = K extends 'store' ? KnownFields<Field<E, 'state'>> :
     K extends 'derive' | 'resolve' ? CallbackFields<Field<E, K>> :
-    K extends 'arguments' | 'options' ? InferOptions<'all', KnownFields<Field<E, K>>> : KnownFields<Field<E, K>>
+    K extends 'arguments' | 'options' ? InferOptions<'all', ResolveModels<Models, KnownFields<Field<E, K>>>> : KnownFields<Field<E, K>>
 // Traverse nested declarations at the type level with the same finite depth as
 // runtime. Intersect effects from distinct selected factories, not alternatives.
 type Reachable<R extends MacroRegistry, C, D extends unknown[] = []> = D['length'] extends 8 ? never : {
     [N in Selected<R, C>]: N | Reachable<R, Field<Expansion<R, N>, 'configure'>, [...D, 0]>
 }[Selected<R, C>]
-type Collect<R extends MacroRegistry, C, K extends EffectKeys, N extends keyof R = Reachable<R, C>> = Join<{
-    [P in N]: OutputField<Expansion<R, P>, K>
+type Collect<R extends MacroRegistry, C, K extends EffectKeys, Models extends ModelRegistry = {}, N extends keyof R = Reachable<R, C>> = Join<{
+    [P in N]: OutputField<Expansion<R, P>, K, Models>
 }[N]>
 // Compare distinct reachable factories rather than paths: diamond dependencies
 // count once, while separately declared effects cannot claim the same field.
@@ -77,7 +77,7 @@ export type MacroCompositionCheck<A extends MacroRegistry, B extends MacroRegist
     { [K in keyof A & keyof B]: [A[K]] extends [B[K]] ? [B[K]] extends [A[K]] ? never : K : K }[keyof A & keyof B]
 ] extends [never] ? [] : [never]
 export type ConfiguredSingleton<S extends SingletonBase, R extends MacroRegistry, C> = {
-    [K in keyof EmptySingleton]: K extends EffectKeys ? S[K] & Collect<R, C, K> : S[K]
+    [K in keyof EmptySingleton]: K extends EffectKeys ? S[K] & Collect<R, C, K, S['models']> : S[K]
 }
 type OutputKeys<R extends MacroRegistry, C, K extends EffectKeys> = keyof Collect<R, C, K>
 type ContextEffectKeys<R extends MacroRegistry, C> = OutputKeys<R, C, 'decorator'> | OutputKeys<R, C, 'derive'> | OutputKeys<R, C, 'resolve'>

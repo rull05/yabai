@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -18,6 +18,7 @@
     "benchmark:scope": "npm run build && node benchmarks/scope.mjs",
     "benchmark:macro": "npm run build && node benchmarks/macro.mjs",
     "benchmark:plugin": "npm run build && node benchmarks/plugin.mjs",
+    "benchmark:schema": "npm run build && node benchmarks/schema.mjs",
     "test:declarations": "tsc -p tsconfig.declarations.json"
   },
   "repository": {

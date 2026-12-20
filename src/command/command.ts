@@ -20,6 +20,7 @@ import type {
     HookContainer,
     HookStore,
     InferOptions,
+    ModelRegistry, ModelReference, ResolveModels,
     YabaiCommandHandler,
     YabaiActionHandler,
     YabaiCommandHears,
@@ -56,6 +57,8 @@ import { createRatePolicy, type RatePolicy, type RateLimitOptions, type Cooldown
 import { executeCommand, processHearsHooks } from './executor.js'
 import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot, type InheritedApplicationMacros } from './scope.js'
 import { expandMacros, macroEntries, mergeMacroDefinitions, MacroError, type AppliedMacro, type RuntimeMacro, type MacroRegistry, type MacroFactory, type MacroConfig, type ConfigurationCheck, type ConfiguredSingleton, type ConfiguredMetadata, type MacroDefinitionCheck, type MacroExpansion, type MacroCompositionCheck } from './macro.js'
+import { describeSchema, type SchemaDescription } from '../options.js'
+import { modelEntries, resolveModelEntries, mergeModels } from './models.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
@@ -80,6 +83,7 @@ export class Command<
         resolve: {}
         options: {}
         arguments: {}
+        models: {}
         subcommands: {}
     },
     const in out Visibility extends LifecycleVisibility = 'local',
@@ -93,6 +97,7 @@ export class Command<
     declare '~Visibility': Visibility
     declare '~Global': Global
     declare '~Macros': Macros
+    #models: ReadonlyMap<string, Option> = new Map()
     #macros: ReadonlyMap<string, RuntimeMacro> = new Map()
     #appliedMacros: ReadonlyMap<string, AppliedMacro> = new Map()
     #configuring = false
@@ -178,7 +183,7 @@ export class Command<
     // ---------------------------------------------------------------------------
     // Mutable State
     // ---------------------------------------------------------------------------
-    protected singleton = { decorator: {}, derive: {}, store: {}, resolve: {}, options: {}, arguments: {}, subcommands: {} } as SingletonBase
+    protected singleton = { decorator: {}, derive: {}, store: {}, resolve: {}, options: {}, arguments: {}, models: {}, subcommands: {} } as SingletonBase
     handler: YabaiCommandHandler<Scope, Metadata, Singleton>[] = []
 
     private event: Partial<HookStore> = {}
@@ -525,6 +530,7 @@ export class Command<
             arguments: Singleton['arguments']
             derive: Singleton['derive']
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands']
         }, Visibility, Global, Macros
     > {
@@ -532,8 +538,20 @@ export class Command<
         return this as any
     }
 
+    /** Named reusable schemas, resolved when arguments/options are declared. */
+    model<const D extends ModelRegistry>(definitions: D & Record<Extract<keyof D, keyof Singleton['models']>, never>): Command<Scope, Metadata, Omit<Singleton, 'models'> & { models: Singleton['models'] & D }, Visibility, Global, Macros> {
+        this.assertScopeOpen()
+        this.#models = mergeModels(this.#models, modelEntries(definitions))
+        return this as any
+    }
+
+    getModelNames(): readonly string[] { return Object.freeze([...this.#models.keys()]) }
+    getModelDescriptions(): Readonly<Record<string, SchemaDescription>> {
+        return Object.freeze(Object.fromEntries([...this.#models].map(([name, schema]) => [name, describeSchema(schema)])))
+    }
+
     arguments<
-        const Arguments extends Record<string, Option>,
+        const Arguments extends Record<string, ModelReference<Singleton['models']>>,
     >(
         args: Arguments & Record<Extract<keyof Arguments, keyof Singleton['arguments']>, never>,
     ): Command<
@@ -543,14 +561,15 @@ export class Command<
             resolve: Singleton['resolve']
             decorator: Singleton['decorator']
             options: Singleton['options']
-            arguments: Prettify<Singleton['arguments'] & InferOptions<Scope, Arguments>>
+            arguments: Prettify<Singleton['arguments'] & InferOptions<Scope, ResolveModels<Singleton['models'], Arguments>>>
             derive: Singleton['derive']
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands']
         }, Visibility, Global, Macros
     > {
         this.assertScopeOpen()
-        const entries = Object.entries(args) as [string, Option][]
+        const entries = resolveModelEntries(this.#models, args)
         if (entries.length === 0) return this as any
 
         assertSchemaEntries('arguments', this.meta.arguments, entries)
@@ -563,7 +582,7 @@ export class Command<
     }
 
     options<
-        const Flags extends Record<string, Option>,
+        const Flags extends Record<string, ModelReference<Singleton['models']>>,
     >(
         options: Flags & Record<Extract<keyof Flags, keyof Singleton['options']>, never>,
     ): Command<
@@ -572,15 +591,16 @@ export class Command<
         {
             resolve: Singleton['resolve']
             decorator: Singleton['decorator']
-            options: Singleton['options'] & InferOptions<Scope, Flags>
+            options: Singleton['options'] & InferOptions<Scope, ResolveModels<Singleton['models'], Flags>>
             arguments: Singleton['arguments']
             derive: Singleton['derive']
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands']
         }, Visibility, Global, Macros
     > {
         this.assertScopeOpen()
-        const entries = Object.entries(options) as [string, Option][]
+        const entries = resolveModelEntries(this.#models, options)
         if (entries.length === 0) return this as any
         assertSchemaEntries('options', this.meta.options, entries)
         entries.forEach(([name, flag]) => this.meta.options.set(name, flag))
@@ -628,6 +648,7 @@ export class Command<
             arguments: Singleton['arguments']
             derive: Singleton['derive']
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands']
         }, Visibility, Global, Macros
     > {
@@ -661,6 +682,7 @@ export class Command<
             arguments: Singleton['arguments']
             derive: Singleton['derive'] & R
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands']
         }, Visibility, Global, Macros
     > {
@@ -713,7 +735,7 @@ export class Command<
                             break
                         case 'arguments':
                         case 'options':
-                            draft[key](Object.fromEntries(macroEntries(value, key)) as never)
+                            draft[key](Object.fromEntries(resolveModelEntries(this.#models, Object.fromEntries(macroEntries(value, key)))) as never)
                             break
                         case 'category':
                             if (typeof value !== 'string') throw new MacroError('INVALID_MACRO', 'Macro category must be a string')
@@ -778,6 +800,7 @@ export class Command<
             arguments: Prettify<Singleton['arguments']> & NewCommand['~Singleton']['arguments']
             derive: Prettify<Singleton['derive'] & NewCommand['~Singleton']['derive']>
             store: Prettify<Singleton['store'] & NewCommand['~Singleton']['store']>
+            models: Singleton['models'] & NewCommand['~Singleton']['models']
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
@@ -792,6 +815,7 @@ export class Command<
         if (cmd.parent || cmd.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Compose only unmounted leaf extensions')
         if ((this.subcommands.size || this.#mounting) && cmd.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
         this.assertScopeOpen()
+        const models = mergeModels(this.#models, cmd.#models)
         const macros = mergeMacroDefinitions(this.#macros, cmd.#macros)
         const applied = new Map(this.#appliedMacros)
         for (const [name, entry] of cmd.#appliedMacros) {
@@ -823,6 +847,7 @@ export class Command<
         // Keep the receiving store object stable; values are shared by reference, not deep-merged.
         Object.assign(this.singleton.decorator, cmd.singleton.decorator)
         Object.assign(this.singleton.store, cmd.singleton.store)
+        this.#models = models
         this.#macros = macros
         this.#appliedMacros = applied
         return this as any
@@ -853,6 +878,7 @@ export class Command<
             arguments: Prettify<Singleton['arguments']> & NewCommand['~Singleton']['arguments']
             derive: Prettify<Singleton['derive'] & NewCommand['~Singleton']['derive']>
             store: Prettify<Singleton['store'] & NewCommand['~Singleton']['store']>
+            models: Singleton['models'] & NewCommand['~Singleton']['models']
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
@@ -884,6 +910,7 @@ export class Command<
             decorator: { ...this.singleton.decorator },
             store: this.singleton.store,
             stateKeys: Object.keys(this.singleton.store),
+            models: this.#models,
             options: new Map(this.meta.options),
             arguments: new Map(this.meta.arguments),
             hooks: {
@@ -899,6 +926,7 @@ export class Command<
     private applyScopeSnapshot(snapshot: ScopeSnapshot): void {
         Object.assign(this.singleton.decorator, snapshot.decorator)
         bindState(this.singleton.store, snapshot.store, snapshot.stateKeys)
+        this.#models = snapshot.models
         this.meta.options = new Map(snapshot.options)
         this.meta.arguments = new Map(snapshot.arguments)
         this.event = mergeHooks(this.event, snapshot.hooks)
@@ -957,6 +985,7 @@ export class Command<
             arguments: Singleton['arguments']
             derive: Singleton['derive']
             store: Singleton['store']
+            models: Singleton['models']
             subcommands: Singleton['subcommands'] & {
                 [K in SubCommand['~Metadata']['name']]: SubCommand
             }

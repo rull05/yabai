@@ -18,6 +18,7 @@ import {
   YabaiEventMap,
   MaybeArray,
   MaybePromise,
+  ModelRegistry,
   PairingOptions,
 } from '../types/index.js'
 import { mergeDeep } from '../utils/index.js'
@@ -33,7 +34,8 @@ import type { AuthState, Logger, YabaiCache } from '../types/index.js'
 
 import { ApplicationEngine, type ApplicationPhase } from './application.js'
 import { commandDeclaration, PluginError } from './plugin.js'
-import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationExtensionResult, CommandDeclarationResult, Decorated, MergeSingleton, MergeMacros, NamedApplicationCommand, PluginContext, PluginCompositionCheck, PluginMacros, PluginSingleton, PluginSource, Stored } from './plugin.js'
+import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationExtensionResult, CommandDeclarationResult, Decorated, MergeSingleton, MergeMacros, NamedApplicationCommand, PluginContext, PluginCompositionCheck, PluginMacros, PluginSingleton, PluginSource, Stored, Modeled } from './plugin.js'
+import { modelEntries } from '../command/models.js'
 import type { MacroRegistry } from '../command/macro.js'
 
 export type { AuthState, YabaiCache }
@@ -101,6 +103,12 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   state<const K extends string, V>(name: NewFieldName<K, keyof S['store'] | keyof Object | 'prototype'>, value: V): Yabai<Stored<S, K, V>, M> {
     this.composition().extend(seed => seed.state(name as never, value))
     return this as unknown as Yabai<Stored<S, K, V>, M>
+  }
+
+  model<const D extends ModelRegistry>(definitions: D & Record<Extract<keyof D, keyof S['models']>, never>): Yabai<Modeled<S, D>, M> {
+    const snapshot = Object.freeze(Object.fromEntries(modelEntries(definitions)))
+    this.composition().extend(seed => seed.model(snapshot as never))
+    return this as unknown as Yabai<Modeled<S, D>, M>
   }
 
   command<const N extends string>(name: N, configure: (seed: NamedApplicationCommand<N, S, M>) => CommandDeclarationResult): this {

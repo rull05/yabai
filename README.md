@@ -46,6 +46,21 @@ new Yabai({ auth })
   .run()
 ```
 
+## Named models and advanced schemas (v1.9.0)
+
+Register immutable reusable schemas with `.model()` on commands, plugins or managed applications, and reference them by name in `.arguments()` / `.options()`. The `t` object now supports structured validation, transformations, async refinements and Standard Schema v1 interoperability.
+
+```ts
+const models = new YabaiPlugin({ name: 'models' })
+    .model({ limit: t.int().min(1).max(100).default(10) })
+
+app.use(models).command('search', seed => seed
+    .options({ limit: 'limit' })
+    .action(({ options }) => `Limit: ${options.limit}`))
+```
+
+See [Models and advanced schemas](docs/MODELS.md) for the complete API, input/output inference, and current parser limitations. Use `t.json()` for compact structured JSON command tokens.
+
 ## Typed application plugins (v1.8.0)
 
 ```ts

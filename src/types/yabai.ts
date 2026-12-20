@@ -141,6 +141,7 @@ export type EmptySingleton = {
   resolve: {}
   options: {}
   arguments: {}
+  models: {}
   subcommands: {}
 }
 
@@ -213,7 +214,7 @@ export type CompositionCheck<A extends SingletonBase, B extends SingletonBase, P
 type CompositionFields<A extends SingletonBase, B extends SingletonBase> =
   Extract<ContextKeys<A>, ContextKeys<B>> | Extract<keyof A['store'], keyof B['store']> |
   Extract<keyof A['options'], keyof B['options']> | Extract<keyof A['arguments'], keyof B['arguments']> |
-  Extract<keyof A['subcommands'], keyof B['subcommands']> extends never ? [] : [never]
+  Extract<keyof A['models'], keyof B['models']> | Extract<keyof A['subcommands'], keyof B['subcommands']> extends never ? [] : [never]
 
 export type YabaiContextAfter<
   K extends YabaiCommandScope = 'all',
@@ -237,6 +238,7 @@ export type YabaiContextAfter<
     resolve: {}
     options: {}
     arguments: {}
+    models: {}
     subcommands: {}
   },
   CurrentCommand extends AnyCommand = AnyCommand,
@@ -266,6 +268,7 @@ export type YabaiCommandAfterHandler<
     resolve: {}
     options: {}
     arguments: {}
+    models: {}
     subcommands: {}
   },
   R = unknown,
@@ -302,6 +305,7 @@ export type YabaiCommandHandler<
     resolve: {}
     options: {}
     arguments: {}
+    models: {}
     subcommands: {}
   },
   R = any,
@@ -442,6 +446,7 @@ export type SingletonBase = {
   resolve: Record<string, unknown>
   options: Record<string, unknown>
   arguments: Record<string, unknown>
+  models: Record<string, import('./options.js').Option>
   subcommands: Record<string, AnyCommand>
 }
 

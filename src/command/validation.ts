@@ -1,4 +1,4 @@
-import { isYabaiOption, validateOption, ValidationError } from '../options.js'
+import { isYabaiOption, validateOption, validateOptionAsync, ValidationError } from '../options.js'
 import type { CommandMetadata, Option, SingletonBase, ValidationIssue, YabaiCommandScope, YabaiContext } from '../types/index.js'
 import { parseFlags } from '../utils/flags.js'
 
@@ -23,7 +23,7 @@ export function createArgumentValidator<
     Metadata extends CommandMetadata<YabaiCommandScope>,
     Singleton extends SingletonBase,
 >(entries: [string, Option][]) {
-    return (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
+    return async (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
         const data: Record<string, unknown> = Object.create(null)
         const issues: ValidationIssue[] = []
         const positions = Array.from(ctx.command.meta.arguments.keys())
@@ -33,7 +33,7 @@ export function createArgumentValidator<
             positional.set(ctx, raw)
         }
         for (const [name, option] of entries) {
-            const result = validateOption(option, raw[positions.indexOf(name)], { context: ctx })
+            const result = option.async !== false && option.validateAsync ? await validateOptionAsync(option, raw[positions.indexOf(name)], { context: ctx }) : validateOption(option, raw[positions.indexOf(name)], { context: ctx })
             if (result.success) data[name] = result.value
             else issues.push(...fieldIssues(result.errors, 'args', name))
         }
@@ -47,7 +47,7 @@ export function createOptionValidator<
     Metadata extends CommandMetadata<YabaiCommandScope>,
     Singleton extends SingletonBase,
 >(entries: [string, Option][]) {
-    return (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
+    return async (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
         let parsed = parsedFlags.get(ctx)
         if (!parsed) {
             parsed = parseFlags(ctx.query, Object.fromEntries(ctx.command.meta.options))
@@ -59,7 +59,7 @@ export function createOptionValidator<
         const data: Record<string, unknown> = Object.create(null)
         const issues: ValidationIssue[] = []
         for (const [name, option] of entries) {
-            const result = validateOption(option, flags[name], { context: ctx })
+            const result = option.async !== false && option.validateAsync ? await validateOptionAsync(option, flags[name], { context: ctx }) : validateOption(option, flags[name], { context: ctx })
             if (result.success) data[name] = result.value
             else issues.push(...fieldIssues(result.errors, 'options', name))
         }

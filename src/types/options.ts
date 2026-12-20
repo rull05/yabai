@@ -7,6 +7,12 @@ export type InferOption<O> = O extends { readonly '~Presence': infer P extends P
   ? SchemaOutput<OptionValue<O>, P> : never
 
 // User references can be private senders even in a group (non-participant mentions).
+/** Accepted input before coercion; required/defaulted output is tracked separately. */
+type BaseInput<O> = O extends { readonly '~Input': infer I } ? I : O extends { type: 'integer' | 'float' } ? number | string : O extends { type: 'boolean' } ? boolean | string | 0 | 1 : O extends { type: 'user' } ? string : OptionValue<O>
+export type InferInput<O> = O extends { readonly '~Presence': infer P extends Presence }
+  ? P extends 'required' ? Exclude<BaseInput<O>, undefined> : BaseInput<O> | undefined
+  : never
+
 export type OptionResultForScope<_Scope extends YabaiCommandScope, O> = InferOption<O>
 export type InferOptions<Scope extends YabaiCommandScope, T extends Record<string, unknown>> = {
   -readonly [K in keyof T]: OptionResultForScope<Scope, T[K]>
@@ -40,5 +46,14 @@ export interface Option<T = unknown, P extends Presence = Presence> {
   readonly '~Presence': P
   readonly type: string
   readonly meta: OptionMetadata
+  readonly async?: boolean
+  validateAsync?(value: unknown, config?: OptionConfig): Promise<ValidOption<SchemaOutput<T, P>>>
   validate(value: unknown, config?: OptionConfig): ValidOption<SchemaOutput<T, P>>
+}
+
+export type ModelRegistry = Record<string, Option>
+export type ModelReference<M extends ModelRegistry> = Option | Extract<keyof M, string>
+type ResolveModel<M extends ModelRegistry, R> = R extends keyof M ? M[R] : R
+export type ResolveModels<M extends ModelRegistry, D extends Record<string, unknown>> = {
+  [K in keyof D]: ResolveModel<M, D[K]>
 }
