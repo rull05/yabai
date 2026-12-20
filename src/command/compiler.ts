@@ -1,5 +1,6 @@
+import { hasActiveTrace, traceSpan, traceStatus } from '../trace.js'
 import type { AnyCommand, AnyYabaiContext, HookStore } from '../types/index.js'
-import { checkGuard, normalizeError, runBeforeHook, type ExecutionAccess } from './executor.js'
+import { checkGuard, normalizeError, runBeforeHook, traceControlSpan, type ExecutionAccess } from './executor.js'
 import { PRIORITY } from './hooks.js'
 import { isExecutionControl, type ExecutionControl, type ExecutionOutcome, type ExecutionStage, type PolicyContext } from './control.js'
 import { admitPolicies } from './policy.js'
@@ -10,7 +11,7 @@ export type ExecutionMode = 'dynamic' | 'compiled'
 export type ExecutionPlanInfo = Readonly<{ revision: number; stages: readonly ExecutionStage[]; handlers: number; finalizers: number; errorHooks: number }>
 export type ExecutionPlan = Readonly<{ info: ExecutionPlanInfo; execute(context: AnyYabaiContext): Promise<void> }>
 
-type Frame = { context: AnyYabaiContext; stage: ExecutionStage; results: unknown[] }
+type Frame = { context: AnyYabaiContext; stage: ExecutionStage; results: unknown[]; tracing: boolean }
 type Step = (frame: Frame) => Promise<ExecutionControl | undefined> | ExecutionControl | undefined
 
 /** Compile only declaration-dependent work. Context, replies, quotas and errors remain per execution. */
@@ -19,7 +20,7 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     const stages: ExecutionStage[] = []
     const add = (stage: ExecutionStage, run: Step) => {
         stages.push(stage)
-        steps.push(frame => { frame.stage = stage; return run(frame) })
+        steps.push(frame => { frame.stage = stage; return frame.tracing ? traceControlSpan(stage, () => run(frame)) : run(frame) })
     }
     // Copy descriptors, not callback state; snapshots are private to this plan.
     const before = (access.getHooks('beforeHandle') ?? []).map(h => ({ ...h }))
@@ -81,7 +82,7 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     })
     const info = Object.freeze({ revision, stages: Object.freeze(stages), handlers: handlers.length, finalizers: finalizers.length, errorHooks: errors.length })
     return Object.freeze({ info, async execute(context: AnyYabaiContext) {
-        const frame: Frame = { context, stage: 'guard', results: [] }
+        const frame: Frame = { context, stage: 'guard', results: [], tracing: hasActiveTrace() }
         let outcome: ExecutionOutcome | undefined
         try {
             resetValidation(context, true)
@@ -91,6 +92,7 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
                 if (control) {
                     if (control.kind === 'stop' && control.response !== undefined) await respond(context, control.response)
                     outcome = Object.freeze({ kind: control.kind === 'stop' ? 'stopped' : 'skipped', stage: frame.stage })
+                    traceStatus(outcome.kind)
                     return
                 }
             }
@@ -98,23 +100,32 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
         } catch (err) {
             const error = normalizeError(err)
             outcome = Object.freeze({ kind: 'failed', stage: frame.stage, error })
-            if (errors.length) {
-                for (const fn of errors) {
-                    const result = await fn(context, error)
-                    if (isExecutionControl(result)) {
-                        if (result.kind === 'stop' && result.response !== undefined) await respond(context, result.response)
-                        break
+            traceStatus('error')
+            await traceSpan('error', async () => {
+                if (errors.length) {
+                    for (const fn of errors) {
+                        const result = await fn(context, error)
+                        if (isExecutionControl(result)) {
+                            if (result.kind === 'stop' && result.response !== undefined) await respond(context, result.response)
+                            break
+                        }
+                        await respond(context, result)
                     }
-                    await respond(context, result)
-                }
-            } else context.conn?.logger?.error({ err: error, command: target.meta.name || '(unnamed)' }, 'unhandled command error')
+                } else context.conn?.logger?.error({ err: error, command: target.meta.name || '(unnamed)' }, 'unhandled command error')
+            })
         } finally {
             if (finalizers.length) {
                 const failures: unknown[] = []
-                for (const finalize of finalizers) {
-                    try { await finalize(context, outcome!) } catch (err) { failures.push(err) }
+                await traceSpan('finalize', async () => {
+                    for (const finalize of finalizers) {
+                        try { await finalize(context, outcome!) } catch (err) { failures.push(err) }
+                    }
+                    if (failures.length) traceStatus('error')
+                })
+                if (failures.length) {
+                    traceStatus('error')
+                    context.conn?.logger?.error({ err: new AggregateError(failures, 'Command finalization failed'), command: target.meta.name }, 'command finalization failed')
                 }
-                if (failures.length) context.conn?.logger?.error({ err: new AggregateError(failures, 'Command finalization failed'), command: target.meta.name }, 'command finalization failed')
             }
         }
     } })

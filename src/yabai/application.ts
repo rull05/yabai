@@ -1,3 +1,4 @@
+import { traceSpan } from '../trace.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Command } from '../command/command.js'
 import type { AnyCommand } from '../types/index.js'
@@ -74,7 +75,7 @@ export class ApplicationEngine {
         if (this.#prepared) return this.#prepared
         this.#phase = 'preparing'
         this.#prepared = Promise.resolve().then(() => this.inside('lifecycle', async () => {
-            const plugins = await resolvePlugins(this.#sources)
+            const plugins = await traceSpan('pluginResolve', () => resolvePlugins(this.#sources))
             const root = new Command().as('global')
             const extension = (fn: ApplicationExtension) => {
                 const result = fn(root as AnyCommand)
@@ -172,15 +173,17 @@ export class ApplicationEngine {
                         if (this.#stopRequested) throw new PluginError('PLUGIN_STATE', 'Application startup cancelled')
                         // Mark entered before invoking hooks so partially started plugins are rolled back.
                         this.#entered.push(plugin)
-                        for (const hook of plugin.start) {
-                            if (this.#stopRequested) throw new PluginError('PLUGIN_STATE', 'Application startup cancelled')
-                            await hook(this.context)
-                        }
+                        if (plugin.start.length) await traceSpan('pluginStart', async () => {
+                            for (const hook of plugin.start) {
+                                if (this.#stopRequested) throw new PluginError('PLUGIN_STATE', 'Application startup cancelled')
+                                await hook(this.context)
+                            }
+                        }, plugin.name)
                     }
                     if (this.#stopRequested) throw new PluginError('PLUGIN_STATE', 'Application startup cancelled')
                     this.#transportStarted = true
                     this.#accepting = true
-                    await transport.connect()
+                    await traceSpan('transportConnect', () => transport.connect())
                     if (!this.#stopRequested) this.#phase = 'running'
                 } catch (cause) {
                     const errors = await this.cleanup(transport.disconnect)
@@ -222,11 +225,11 @@ export class ApplicationEngine {
         await this.drain()
         if (this.#transportStarted) {
             this.#transportStarted = false
-            try { await disconnect() } catch (error) { errors.push(error) }
+            try { await traceSpan('transportDisconnect', disconnect) } catch (error) { errors.push(error) }
         }
         for (const plugin of this.#entered.splice(0).reverse()) {
             for (const hook of [...plugin.stop].reverse()) {
-                try { await hook(this.context) } catch (error) { errors.push(error) }
+                try { await traceSpan('pluginStop', async () => { await hook(this.context) }, plugin.name) } catch (error) { errors.push(error) }
             }
         }
         return errors

@@ -1,3 +1,4 @@
+import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
 import type { WASocket } from 'baileys'
 
 import { EMPTY_STRING } from '../constants.js'
@@ -1156,15 +1157,19 @@ export class Command<
             const hydration = prepareGroupContext(message)
             if (hydration) await hydration
         }
-        if (await processHearsHooks(message, hears)) return
+        if (await (hears?.length ? traceSpan('hears', () => processHearsHooks(message, hears)) : processHearsHooks(message, hears))) return
 
-        const match = this.matchCommand(message, prefix)
+        const match = traceSpan('match', () => {
+            const result = this.matchCommand(message, prefix)
+            if (!result) traceStatus('skipped')
+            return result
+        })
         if (!match) return
 
         const target: AnyCommand = match.subcommand ?? this
         if (!target.acceptsScope(message.kind)) return
         if (!target.handler.length && target.subcommands.size) return
-        const context = this.buildContext(yabai, message, match, conn)
+        const context = traceSpan('context', () => this.buildContext(yabai, message, match, conn))
         await this.runCommand(target, context as AnyYabaiContext)
 
         return match
@@ -1182,14 +1187,23 @@ export class Command<
         if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
         if (!target.acceptsScope(context.kind)) return
         if (!target.handler.length && target.subcommands.size) return
+        if (hasActiveTrace()) return traceSpan('command', () => this.executeTarget(target, context), target.meta.name)
+        return this.executeTarget(target, context)
+    }
+
+    private async executeTarget(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
         if (hasDeferredGroupContext(context) && (target.constructor !== Command || target.#resolveContextRequirements().requirement === 'groupMetadata')) {
             await prepareGroupContext(context)
-            if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
-            if (!target.acceptsScope(context.kind)) return
+            if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) { traceStatus('skipped'); return }
+            if (!target.acceptsScope(context.kind)) { traceStatus('skipped'); return }
         }
         if (context.yabai?.executionMode === 'compiled') {
+            traceDetail('compiled')
             await target.executionPlan().execute(context)
-        } else await executeCommand(target, context, target.executionAccess())
+        } else {
+            traceDetail('dynamic')
+            await executeCommand(target, context, target.executionAccess())
+        }
     }
 
     private executionAccess(): ExecutionAccess {
@@ -1197,7 +1211,7 @@ export class Command<
         for (let current: AnyCommand | undefined = this; current; current = current.parent) ancestors.unshift(current)
         return {
             getHooks: event => this.getHooks(event),
-            respond: (ctx, result) => this.maybeResponse(ctx, result),
+            respond: (ctx, result) => traceSpan('response', () => this.maybeResponse(ctx, result)),
             wrappers: [...this.#wrappers] as unknown as ExecutionAccess['wrappers'],
             earlyGuards: [...new Set(ancestors.flatMap(command => command.earlyGuards))],
             resolvedGuards: [...this.resolvedGuards] as unknown as ExecutionAccess['resolvedGuards'],
@@ -1207,6 +1221,10 @@ export class Command<
     }
 
     private executionPlan(): ExecutionPlan {
+        return hasActiveTrace() ? traceSpan('compiler', () => this.resolveExecutionPlan()) : this.resolveExecutionPlan()
+    }
+
+    private resolveExecutionPlan(): ExecutionPlan {
         const cached = this.#compiled
         if (cached && cached.handlers.length === this.handler.length) {
             let valid = true
@@ -1218,8 +1236,9 @@ export class Command<
                 const dep = cached.dependencies[i]
                 if (!dep || dep[0] !== current || dep[1] !== current.#executionRevision) valid = false
             }
-            if (valid && i === cached.dependencies.length) return cached.plan
+            if (valid && i === cached.dependencies.length) { traceDetail('hit'); return cached.plan }
         }
+        traceDetail('miss')
         const dependencies: [AnyCommand, number][] = []
         for (let current: AnyCommand | undefined = this; current; current = current.parent) dependencies.push([current, current.#executionRevision])
         const handlers = [...this.handler]

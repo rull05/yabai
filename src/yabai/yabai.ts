@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
 
 import NodeCache from '@cacheable/node-cache'
 import { WAMessage, WASocket, isJidGroup, isJidStatusBroadcast } from 'baileys'
@@ -54,6 +55,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public readonly baileys: BaileysConnection
   public readonly authState: MaybePromise<AuthState>
 
+  #trace?: TraceEngine
   #executionMode: ExecutionMode = 'dynamic'
   #contextMode: ContextMode = 'eager'
   #registry: CommandRegistry
@@ -138,6 +140,14 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   get pluginNames(): readonly string[] { return this.#application?.pluginNames ?? Object.freeze([]) }
   get applicationPhase(): ApplicationPhase { return this.#application?.phase ?? 'standalone' }
 
+  /** Replace trace subscriptions atomically; existing traces keep their configuration. */
+  trace(configure: (subscriptions: TraceSubscriptions) => unknown, options?: TraceOptions): this {
+    this.#trace = new TraceEngine(configure, options)
+    return this
+  }
+  disableTrace(): this { this.#trace = undefined; return this }
+  getTraceStats(): TraceStats | undefined { return this.#trace?.stats }
+
   get contextMode(): ContextMode { return this.#contextMode }
 
   useContextMode(mode: ContextMode): this {
@@ -182,6 +192,10 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   async prepare(): Promise<this> {
+    return this.#trace ? this.#trace.root('prepareApplication', () => this.prepareInternal()) : withoutTrace(() => this.prepareInternal())
+  }
+
+  private async prepareInternal(): Promise<this> {
     if (this.#application) await this.#application.prepare(commands => this.publish(commands))
     else if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry)
     return this
@@ -216,14 +230,22 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   async run(cb?: BaileysConnectedCallback): Promise<void> {
-    if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await this.baileys.connect(cb); return }
+    return this.#trace ? this.#trace.root('startApplication', () => this.runInternal(cb)) : withoutTrace(() => this.runInternal(cb))
+  }
+
+  private async runInternal(cb?: BaileysConnectedCallback): Promise<void> {
+    if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.baileys.connect(cb)); return }
     await this.#application.run(commands => this.publish(commands), {
       connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
     })
   }
 
   async stop(err?: Error): Promise<void> {
-    if (!this.#application) { await this.baileys.disconnect(err); return }
+    return this.#trace ? this.#trace.root('stopApplication', () => this.stopInternal(err)) : withoutTrace(() => this.stopInternal(err))
+  }
+
+  private async stopInternal(err?: Error): Promise<void> {
+    if (!this.#application) { await traceSpan('transportDisconnect', () => this.baileys.disconnect(err)); return }
     await this.#application.stop(() => this.baileys.disconnect(err))
   }
 
@@ -268,7 +290,19 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   async handle(message: WAMessage, conn: WASocket): Promise<this> {
+    if (this.#trace) return this.#trace.root('message', () => this.handleInternal(message, conn))
+    if (hasActiveTrace()) return withoutTrace(() => this.handleInternal(message, conn))
     if (this.#application) return this.#application.dispatch(() => this.dispatchMessage(message, conn), this)
+    return this.dispatchMessage(message, conn)
+  }
+
+  private async handleInternal(message: WAMessage, conn: WASocket): Promise<this> {
+    if (this.#application) {
+      let admitted = false
+      const result = await this.#application.dispatch(() => { admitted = true; return this.dispatchMessage(message, conn) }, this)
+      if (!admitted) { traceStatus('skipped'); traceDetail('ignored') }
+      return result
+    }
     return this.dispatchMessage(message, conn)
   }
 
@@ -279,28 +313,37 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
         !message.key?.remoteJid ||
         isJidStatusBroadcast(message.key.remoteJid)
       ) {
+        traceDetail('ignored'); traceStatus('skipped')
         return this
       }
 
       const group = isJidGroup(message.key.remoteJid)
       const deferred = group && this.#contextMode === 'prism' && this.listenerCount('message') === 0 && this.emit === Yabai.prototype.emit
+      traceDetail(deferred ? 'prism' : 'eager')
       let msg: AnyYabaiMessage
       let candidates: AnyCommand[]
       let prefix = this.config.prefix
       if (deferred) {
         const envelope = readMessageEnvelope(message)
-        candidates = this.#registry.resolve(envelope.text, prefix)
-        if (!candidates.length) return this
-        msg = YabaiMessage.createDeferred(this, message, conn,
-          jid => this.#groupMetadataResolver.ensureCached(jid, conn, this.caches), envelope)
+        candidates = traceSpan('routing', () => this.#registry.resolve(envelope.text, prefix))
+        if (!candidates.length) { traceDetail('unmatched'); traceStatus('skipped'); return this }
+        msg = traceSpan('context', () => {
+          traceDetail('basic')
+          return YabaiMessage.createDeferred(this, message, conn,
+            jid => this.#groupMetadataResolver.ensureCached(jid, conn, this.caches), envelope)
+        })
       } else {
         if (group) await this.#groupMetadataResolver.ensureCached(message.key.remoteJid, conn, this.caches)
-        msg = YabaiMessage.create(this, message, conn)
+        msg = traceSpan('context', () => {
+          traceDetail('full')
+          return YabaiMessage.create(this, message, conn)
+        })
         this.emit('message', msg)
         prefix = this.config.prefix
-        candidates = this.#registry.resolve(String(msg.text ?? ''), prefix)
+        candidates = traceSpan('routing', () => this.#registry.resolve(String(msg.text ?? ''), prefix))
       }
 
+      if (!candidates.length) { traceDetail('unmatched'); traceStatus('skipped'); return this }
       await Promise.allSettled(
         candidates.map(async (cmd) => {
           try {
@@ -310,13 +353,15 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
             if (deferred && (cmd.constructor !== Command || cmd.handle !== Command.prototype.handle || cmd.runCommand !== Command.prototype.runCommand)) {
               await prepareGroupContext(clone)
             }
-            await cmd.handle(this, clone, conn, prefix)
+            await traceSpan('candidate', () => cmd.handle(this, clone, conn, prefix), cmd.meta.name)
           } catch (err) {
+            traceStatus('error')
             this.logger.error({ err, command: cmd.meta.name }, 'Failed to dispatch command')
           }
         }),
       )
     } catch (err) {
+      traceStatus('error')
       this.logger.error({ err, jid: message.key?.remoteJid }, 'Failed to handle incoming message')
     }
     return this

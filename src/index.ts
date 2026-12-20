@@ -1,3 +1,5 @@
+export { TraceSubscriptions } from './trace.js'
+export type { TraceStage, TraceStatus, TraceDetail, TraceEvent, TraceObserver, TraceOptions, TraceStats } from './trace.js'
 export { ContextUnavailableError } from './command/prism.js'
 export type { ContextMode, ContextRequirement, ContextRequirementInfo } from './command/prism.js'
 export type { ActionWrapper } from './command/wrapper.js'
