@@ -1,5 +1,6 @@
 import type { AnyYabaiContext, EmptySingleton, HookStore, MaybePromise, Option, SingletonBase } from '../types/index.js'
 import type { Guard, ExecutionOutcome } from './control.js'
+import type { ParserPolicy } from '../utils/flags.js'
 import type { MacroRegistry } from './macro.js'
 
 /** Visibility of ordinary command declarations within a mounted command tree. */
@@ -22,6 +23,7 @@ export interface ScopeSnapshot {
     readonly models: ReadonlyMap<string, Option>
     readonly options: ReadonlyMap<string, Option>
     readonly arguments: ReadonlyMap<string, Option>
+    readonly parserPolicy?: Readonly<ParserPolicy>
     readonly hooks: Partial<HookStore>
     readonly resolvedGuards: readonly Guard<AnyYabaiContext>[]
     readonly finalizers: readonly ((context: AnyYabaiContext, outcome: ExecutionOutcome) => MaybePromise<void>)[]

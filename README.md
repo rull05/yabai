@@ -46,6 +46,25 @@ new Yabai({ auth })
   .run()
 ```
 
+## Advanced command parser (v1.10.0)
+
+```ts
+import { Command, t } from 'yabai'
+
+const search = new Command().name('search')
+    .arguments({ query: t.string().required() })
+    .options({
+        limit: t.int().default(10),
+        tags: t.array(t.string().required()).default([]),
+        verbose: t.boolean().default(false)
+    })
+    .action(({ args, options }) => JSON.stringify({ query: args.query, ...options }))
+```
+
+Input: `!search "hello world" --limit 20 --tags nodejs typescript --no-verbose`.
+
+The lexer supports quoted/escaped tokens, balanced JSON, array/repeated flags, named positional fields, variadics and rest schemas, and source-aware errors. Use `.parser()` to select strict policies. See [Advanced command parser](docs/PARSER.md).
+
 ## Named models and advanced schemas (v1.9.0)
 
 Register immutable reusable schemas with `.model()` on commands, plugins or managed applications, and reference them by name in `.arguments()` / `.options()`. The `t` object now supports structured validation, transformations, async refinements and Standard Schema v1 interoperability.
@@ -59,7 +78,7 @@ app.use(models).command('search', seed => seed
     .action(({ options }) => `Limit: ${options.limit}`))
 ```
 
-See [Models and advanced schemas](docs/MODELS.md) for the complete API, input/output inference, and current parser limitations. Use `t.json()` for compact structured JSON command tokens.
+See [Models and advanced schemas](docs/MODELS.md) for the complete API, input/output inference, and schema limitations. Use `t.json()` for structured JSON command tokens; v1.10.0 supports whitespace inside balanced JSON.
 
 ## Typed application plugins (v1.8.0)
 

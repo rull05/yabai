@@ -1,7 +1,7 @@
 import type { AnyCommand, AnyYabaiMessage, YabaiCommandMatchResult } from '../types/index.js'
+import { commandTokens } from '../utils/lexer.js'
 import { matchCommandHead } from './prefix.js'
 
-const WHITESPACE_RE = /\s+/
 type ChildLookup = (command: AnyCommand, name: string) => AnyCommand | undefined
 
 /** Authoritative matching after candidate selection. Does not expose the mutable metadata proxy. */
@@ -20,19 +20,25 @@ export function matchCommand(
     const patternMatch = pattern.exec(commandCandidate)
     if (!patternMatch) return null
 
-    const parts = afterPrefix.trimEnd().split(WHITESPACE_RE)
-    parts.shift()
-    const { command: targetCommand, consumed } = matchSubcommands(root, parts, childAt)
-
+    // Match only literal, unquoted subcommand names. Do not tokenize the entire
+    // remaining query until the target is known.
+    let targetCommand = root
+    let queryStart = commandCandidate.length
+    const consumed: string[] = []
+    const nextToken = /\s*(\S+)/y
+    for (;;) {
+        nextToken.lastIndex = queryStart
+        const token = nextToken.exec(afterPrefix)
+        if (!token) break
+        const child = childAt(targetCommand, token[1])
+        if (!child) break
+        targetCommand = child
+        consumed.push(token[1])
+        queryStart = nextToken.lastIndex
+    }
     const commandPath = [commandCandidate, ...consumed].join(' ')
     const fullCommand = usedPrefix + commandPath
-    // Track the actual consumed text, including repeated whitespace.
-    let queryStart = 0
-    for (let i = 0; i <= consumed.length; i++) {
-        const token = /^\s*\S+/.exec(afterPrefix.slice(queryStart))
-        queryStart += token?.[0].length ?? 0
-    }
-
+    const query = afterPrefix.slice(queryStart).trimStart()
     return {
         used: {
             prefix: usedPrefix,
@@ -45,30 +51,8 @@ export function matchCommand(
             },
         },
         match: patternMatch,
-        args: parts,
-        query: afterPrefix.slice(queryStart).trimStart(),
+        args: commandTokens(query),
+        query,
         subcommand: targetCommand !== root ? targetCommand : undefined,
     }
-}
-
-function matchSubcommands(
-    cmd: AnyCommand,
-    args: string[],
-    childAt: ChildLookup,
-): { command: AnyCommand; consumed: string[] } {
-    let current = cmd
-    const consumed: string[] = []
-    let i = 0
-
-    while (i < args.length) {
-        const next = childAt(current, args[i]!)
-        if (!next) break
-        consumed.push(args[i]!)
-        current = next
-        i++
-    }
-
-    if (i > 0) args.splice(0, i)
-
-    return { command: current, consumed }
 }

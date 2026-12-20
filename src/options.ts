@@ -1,4 +1,4 @@
-import { array, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect } from './schema.js'
+import { array, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect, rest } from './schema.js'
 import type {
   Option, OptionConfig, OptionContext, OptionMetadata, Presence,
   SchemaOutput, ValidOption, ValidationIssue, YabaiSender, YabaiMessageKind,
@@ -313,7 +313,7 @@ export function describeSchema(schema: Option): SchemaDescription {
 function freeze<S>(schema: S): S { return Object.freeze(schema) }
 
 export const t = Object.freeze({
-  array, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect,
+  array, variadic: array, rest, object, tuple, union, record, nullable, transform, transformAsync, json, custom, customAsync, standard, refineAsync, date, duration, intersect,
   user: UserOption.create,
   string: StringOption.create,
   int: IntegerOption.create,

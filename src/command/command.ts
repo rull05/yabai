@@ -59,6 +59,7 @@ import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlo
 import { expandMacros, macroEntries, mergeMacroDefinitions, MacroError, type AppliedMacro, type RuntimeMacro, type MacroRegistry, type MacroFactory, type MacroConfig, type ConfigurationCheck, type ConfiguredSingleton, type ConfiguredMetadata, type MacroDefinitionCheck, type MacroExpansion, type MacroCompositionCheck } from './macro.js'
 import { describeSchema, type SchemaDescription } from '../options.js'
 import { modelEntries, resolveModelEntries, mergeModels } from './models.js'
+import { normalizeParserPolicy, type ParserPolicy } from '../utils/flags.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
@@ -538,6 +539,13 @@ export class Command<
         return this as any
     }
 
+    /** Configure the schema-aware input parser; follows ordinary declaration visibility. */
+    parser(policy: ParserPolicy): this {
+        this.assertScopeOpen()
+        this.#metadata.parserPolicy = normalizeParserPolicy({ ...this.#metadata.parserPolicy, ...normalizeParserPolicy(policy) })
+        return this
+    }
+
     /** Named reusable schemas, resolved when arguments/options are declared. */
     model<const D extends ModelRegistry>(definitions: D & Record<Extract<keyof D, keyof Singleton['models']>, never>): Command<Scope, Metadata, Omit<Singleton, 'models'> & { models: Singleton['models'] & D }, Visibility, Global, Macros> {
         this.assertScopeOpen()
@@ -913,6 +921,7 @@ export class Command<
             models: this.#models,
             options: new Map(this.meta.options),
             arguments: new Map(this.meta.arguments),
+            parserPolicy: this.meta.parserPolicy ? normalizeParserPolicy(this.meta.parserPolicy) : undefined,
             hooks: {
                 beforeHandle: [...(this.event.beforeHandle ?? [])],
                 afterHandle: [...(this.event.afterHandle ?? [])],
@@ -929,6 +938,7 @@ export class Command<
         this.#models = snapshot.models
         this.meta.options = new Map(snapshot.options)
         this.meta.arguments = new Map(snapshot.arguments)
+        this.meta.parserPolicy = snapshot.parserPolicy
         this.event = mergeHooks(this.event, snapshot.hooks)
         this.resolvedGuards.push(...snapshot.resolvedGuards as unknown as Guard<YabaiContext<Scope, Metadata, Singleton>>[])
         this.finalizers.push(...snapshot.finalizers as unknown as typeof this.finalizers)

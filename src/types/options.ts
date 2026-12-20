@@ -35,6 +35,9 @@ export interface ValidationIssue {
   readonly code: string
   readonly message: string
   readonly path: readonly string[]
+  /** Optional UTF-16 query range for parser diagnostics. */
+  readonly start?: number
+  readonly end?: number
 }
 
 export type ValidOption<T> =
