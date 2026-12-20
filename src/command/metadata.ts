@@ -12,6 +12,6 @@ export interface RuntimeMetadata<Scope extends YabaiCommandScope> {
     scopeHint?: string
     usage: Set<string>
     permissions: Set<YabaiCommandPermissions>
-    options: Map<string, Option<any>>
-    arguments: Map<string, Option<any>>
+    options: Map<string, Option>
+    arguments: Map<string, Option>
 }

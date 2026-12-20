@@ -1,54 +1,52 @@
-import { validateOption, ValidationError } from '../options.js'
-import type { CommandMetadata, Option, SingletonBase, YabaiCommandScope, YabaiContext } from '../types/index.js'
-import { isYabaiOption } from '../utils/index.js'
+import { isYabaiOption, validateOption, ValidationError } from '../options.js'
+import type { CommandMetadata, Option, SingletonBase, ValidationIssue, YabaiCommandScope, YabaiContext } from '../types/index.js'
 import { parseFlags } from '../utils/flags.js'
 
 const parsedFlags = new WeakMap<object, ReturnType<typeof parseFlags>>()
+const positional = new WeakMap<object, readonly string[]>()
 
-/** A fresh execution (including redirect) must not reuse a previous parse. */
 export function resetValidation(context: object): void {
     parsedFlags.delete(context)
+    positional.delete(context)
 }
 
-/** Build a validation hook for one fluent registration, preserving registration order. */
+function fieldIssues(issues: readonly ValidationIssue[], kind: 'options' | 'args', name: string): ValidationIssue[] {
+    return issues.map(issue => ({ ...issue, path: [kind, name, ...issue.path], message: `${kind === 'options' ? `--${name}` : name}: ${issue.message}` }))
+}
+
+function assertValid(issues: ValidationIssue[]): void {
+    if (issues.length) throw new ValidationError(issues.map(issue => issue.message).join('\n'), issues)
+}
+
 export function createArgumentValidator<
     Scope extends YabaiCommandScope,
     Metadata extends CommandMetadata<YabaiCommandScope>,
     Singleton extends SingletonBase,
->(entries: [string, Option<any>][]) {
+>(entries: [string, Option][]) {
     return (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
-        const data: Record<string, unknown> = {}
+        const data: Record<string, unknown> = Object.create(null)
+        const issues: ValidationIssue[] = []
         const positions = Array.from(ctx.command.meta.arguments.keys())
-
-        for (let i = 0; i < entries.length; i++) {
-            const [name, option] = entries[i]
-            const position = positions.indexOf(name)
-            const rawValue = ctx.args[position]
-
-            if (isYabaiOption(option)) {
-                const validated = validateOption(option as any, rawValue, ctx as any, {
-                    args: { position, value: rawValue },
-                })
-                if (validated.errors.length > 0) {
-                    throw new ValidationError(validated.errors.map((e: any) => e.message).join('\n'))
-                }
-                if (validated.value !== undefined) data[name] = validated.value
-                // @ts-ignore
-            } else if (option && typeof (option as any).parse === 'function') {
-                //  @ts-ignore
-                data[name] = option.parse(rawValue)
-            }
+        let raw = positional.get(ctx)
+        if (!raw) {
+            raw = [...ctx.args]
+            positional.set(ctx, raw)
         }
+        for (const [name, option] of entries) {
+            const result = validateOption(option, raw[positions.indexOf(name)], { context: ctx })
+            if (result.success) data[name] = result.value
+            else issues.push(...fieldIssues(result.errors, 'args', name))
+        }
+        assertValid(issues)
         return { args: data }
     }
 }
 
-/** Build a validation hook for one fluent registration, preserving registration order. */
 export function createOptionValidator<
     Scope extends YabaiCommandScope,
     Metadata extends CommandMetadata<YabaiCommandScope>,
     Singleton extends SingletonBase,
->(entries: [string, Option<any>][]) {
+>(entries: [string, Option][]) {
     return (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
         let parsed = parsedFlags.get(ctx)
         if (!parsed) {
@@ -56,39 +54,40 @@ export function createOptionValidator<
             parsedFlags.set(ctx, parsed)
         }
         const { flags, rest, errors } = parsed
-        if (errors.length > 0) {
-            throw new Error(`Flag parsing errors:\n${errors.join('\n')}`)
+        if (errors.length) throw new ValidationError(`Flag parsing errors:\n${errors.join('\n')}`, errors.map(message => ({ code: 'flag', message, path: ['options'] })))
+
+        const data: Record<string, unknown> = Object.create(null)
+        const issues: ValidationIssue[] = []
+        for (const [name, option] of entries) {
+            const result = validateOption(option, flags[name], { context: ctx })
+            if (result.success) data[name] = result.value
+            else issues.push(...fieldIssues(result.errors, 'options', name))
         }
+        assertValid(issues)
+        Object.assign(ctx, { query: rest.join(' '), args: [...rest] })
+        return { options: data }
+    }
+}
 
-        const validatedFlags: Record<string, unknown> = {}
+const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])
 
-        for (const [name, flag] of entries) {
-            if (flags[name] !== undefined) {
-                if (isYabaiOption(flag)) {
-                    const raw = flags[name]
-                    const validated = validateOption(flag as any, raw, ctx as any, {
-                        asFlags: true,
-                        args: { position: -1, value: typeof raw === 'string' ? raw : undefined },
-                    })
-                    if (validated?.errors.length > 0) {
-                        const errorMsg = validated.errors.map((e) => e.message).join(', ')
-                        throw new ValidationError(`Invalid value for --${name}: ${errorMsg}`)
-                    }
-                    if (validated && validated.value !== undefined) {
-                        validatedFlags[name] = validated.value
-                    }
-                }
-            } else if (flag.meta?.default !== undefined) {
-                validatedFlags[name] = flag.meta.default
-            } else if (flag.meta?.required) {
-                throw new ValidationError(`Missing required flag --${name}`)
-            }
+/** Reject ambiguous declarations before mutating a command or its hooks. */
+export function assertSchemaEntries(kind: 'arguments' | 'options', existing: ReadonlyMap<string, Option>, entries: readonly [string, Option][]): void {
+    const names = new Set(existing.keys())
+    const aliases = new Set<string>()
+    if (kind === 'options') for (const option of existing.values()) if (option.meta.alias) aliases.add(option.meta.alias)
+    for (const [name, option] of entries) {
+        if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name) || UNSAFE.has(name) || (kind === 'arguments' && name in Array.prototype)) {
+            throw new TypeError(`Invalid ${kind} field: ${name}`)
         }
-        // @ts-ignore
-        ctx.query = rest.join(' ')
-        // @ts-ignore
-        ctx.args = [...rest]
-
-        return { options: validatedFlags }
+        if (!isYabaiOption(option)) throw new TypeError(`Invalid schema for ${name}`)
+        if (names.has(name) || aliases.has(name)) throw new TypeError(`Duplicate ${kind} field or alias: ${name}`)
+        names.add(name)
+        const alias = kind === 'options' ? option.meta.alias : undefined
+        if (alias && (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(alias) || UNSAFE.has(alias))) throw new TypeError(`Invalid flag alias: ${alias}`)
+        if (alias && alias !== name) {
+            if (names.has(alias) || aliases.has(alias)) throw new TypeError(`Duplicate flag alias: ${alias}`)
+            aliases.add(alias)
+        }
     }
 }

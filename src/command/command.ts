@@ -43,7 +43,7 @@ import type { RuntimeMetadata } from './metadata.js'
 import { matchCommand } from './matcher.js'
 import { buildContext, createRedirectFunction } from './context.js'
 import { executeCommand, processHearsHooks } from './executor.js'
-import { createArgumentValidator, createOptionValidator } from './validation.js'
+import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
     const in out Scope extends YabaiCommandScope = 'all',
@@ -466,11 +466,9 @@ export class Command<
     }
 
     arguments<
-        const Name extends string,
-        const Opt extends Option<any>,
-        const Arguments extends Record<Name, Opt | { parse(data: unknown): any }>,
+        const Arguments extends Record<string, Option>,
     >(
-        args: Arguments,
+        args: Arguments & Record<Extract<keyof Arguments, keyof Singleton['arguments']>, never>,
     ): Command<
         Scope,
         Metadata,
@@ -482,9 +480,10 @@ export class Command<
             subcommands: Singleton['subcommands']
         }
     > {
-        const entries = Object.entries(args) as [string, Option<any>][]
+        const entries = Object.entries(args) as [string, Option][]
         if (entries.length === 0) return this as any
 
+        assertSchemaEntries('arguments', this.meta.arguments, entries)
         entries.forEach(([name, option]) => this.meta.arguments.set(name, option))
 
         const handler = createArgumentValidator<Scope, Metadata, Singleton>(entries)
@@ -494,11 +493,9 @@ export class Command<
     }
 
     options<
-        const Name extends string,
-        const Opt extends Option<YabaiContext<Scope>>,
-        const Flags extends Record<Name, Opt>,
+        const Flags extends Record<string, Option>,
     >(
-        options: Flags,
+        options: Flags & Record<Extract<keyof Flags, keyof Singleton['options']>, never>,
     ): Command<
         Scope,
         Metadata,
@@ -510,7 +507,9 @@ export class Command<
             subcommands: Singleton['subcommands']
         }
     > {
-        const entries = Object.entries(options) as [string, Option<any>][]
+        const entries = Object.entries(options) as [string, Option][]
+        if (entries.length === 0) return this as any
+        assertSchemaEntries('options', this.meta.options, entries)
         entries.forEach(([name, flag]) => this.meta.options.set(name, flag))
 
         const handler = createOptionValidator<Scope, Metadata, Singleton>(entries)
@@ -622,6 +621,8 @@ export class Command<
         if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
             throw new Error('Cannot compose commands with incompatible scopes')
         }
+        assertSchemaEntries('arguments', this.meta.arguments, [...cmd.meta.arguments])
+        assertSchemaEntries('options', this.meta.options, [...cmd.meta.options])
         // Keep the receiving command’s routing identity and merge extension data.
         const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions } = this.#metadata
         const merged = mergeMeta(this.#metadata, cmd.#metadata)
