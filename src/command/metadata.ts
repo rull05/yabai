@@ -1,3 +1,4 @@
+import type { ParserPolicy } from '../utils/flags.js'
 import type { MaybeArray, Option, YabaiCommandPermissions, YabaiCommandScope } from '../types/index.js'
 
 export interface RuntimeMetadata<Scope extends YabaiCommandScope> {
@@ -14,4 +15,5 @@ export interface RuntimeMetadata<Scope extends YabaiCommandScope> {
     permissions: Set<YabaiCommandPermissions>
     options: Map<string, Option>
     arguments: Map<string, Option>
+    parserPolicy?: Readonly<ParserPolicy>
 }

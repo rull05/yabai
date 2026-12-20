@@ -1,3 +1,4 @@
+import { commandTokens, quoteCommandArgument } from '../utils/lexer.js'
 import { ExecutionError } from './control.js'
 import { extendContext } from './context-fields.js'
 import type { WASocket } from 'baileys'
@@ -61,8 +62,8 @@ export function createRedirectFunction(
             modifications.args !== undefined && (!Array.isArray(modifications.args) || modifications.args.some(arg => typeof arg !== 'string'))) {
             throw new TypeError('Redirect input must contain text, query or string tokens')
         }
-        const query = modifications.query ?? (modifications.args ? modifications.args.join(' ') : cmdMatch.query)
-        const args = modifications.args ?? (modifications.query !== undefined ? query.trim().split(/\s+/).filter(Boolean) : cmdMatch.args)
+        const query = modifications.query ?? (modifications.args ? modifications.args.map(quoteCommandArgument).join(' ') : cmdMatch.query)
+        const args = modifications.query !== undefined ? commandTokens(query) : modifications.args ?? commandTokens(query)
         const redirectMatch: YabaiCommandMatchResult = {
             used: {
                 prefix: cmdMatch.used.prefix,

@@ -20,6 +20,7 @@ export { PrivateSender } from './participant/private-sender.js'
 export * from './constants.js'
 export * from './options.js'
 export * from './utils/flags.js'
+export * from './utils/lexer.js'
 export type * from './types/index.js'
 
 export {

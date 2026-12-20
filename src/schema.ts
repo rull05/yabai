@@ -141,6 +141,10 @@ export function array<S extends Option>(item: S): StructuredOption<Input<S>[], O
         return then(collect(items, config), r => r.success ? ok(Object.values(r.value) as Output<S>[]) : r)
     })
 }
+/** Consume remaining decoded positional tokens as a single string in command input. */
+export function rest(): StructuredOption<string, string> {
+    return createStructured('rest', false, value => typeof value === 'string' ? ok(value) : fail('string', 'Expected a string'))
+}
 export function tuple<const S extends readonly Option[]>(...schemas: S): StructuredOption<TupleInput<S>, TupleOutput<S>> {
     schemas.forEach(assertSchema)
     const shape = [...schemas]
