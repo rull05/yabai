@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -15,7 +15,8 @@
     "test:schema": "npm run build && node --test tests/schema*.test.mjs",
     "benchmark:router": "npm run build && node benchmarks/router.mjs",
     "benchmark:lifecycle": "npm run build && node benchmarks/lifecycle.mjs",
-    "benchmark:scope": "npm run build && node benchmarks/scope.mjs"
+    "benchmark:scope": "npm run build && node benchmarks/scope.mjs",
+    "benchmark:macro": "npm run build && node benchmarks/macro.mjs"
   },
   "repository": {
     "type": "git",

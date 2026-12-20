@@ -21,6 +21,7 @@ import type {
     HookStore,
     InferOptions,
     YabaiCommandHandler,
+    YabaiActionHandler,
     YabaiCommandHears,
     YabaiCommandMatchResult,
     YabaiCommandOnError,
@@ -54,6 +55,7 @@ import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, 
 import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
 import { executeCommand, processHearsHooks } from './executor.js'
 import { bindState, type LifecycleVisibility, type ChildSingleton, type ChildGlobal, type ScopeSnapshot } from './scope.js'
+import { expandMacros, macroEntries, mergeMacroDefinitions, MacroError, type AppliedMacro, type RuntimeMacro, type MacroRegistry, type MacroFactory, type MacroConfig, type ConfigurationCheck, type ConfiguredSingleton, type ConfiguredMetadata, type MacroDefinitionCheck, type MacroExpansion, type MacroCompositionCheck } from './macro.js'
 import { assertSchemaEntries, createArgumentValidator, createOptionValidator } from './validation.js'
 
 export class Command<
@@ -82,6 +84,7 @@ export class Command<
     },
     const in out Visibility extends LifecycleVisibility = 'local',
     const in out Global extends SingletonBase | undefined = undefined,
+    const in out Macros extends MacroRegistry = {},
 > {
     // Phantom types
     declare '~Scope': Scope
@@ -89,6 +92,10 @@ export class Command<
     declare '~Metadata': Metadata
     declare '~Visibility': Visibility
     declare '~Global': Global
+    declare '~Macros': Macros
+    #macros = new Map<string, RuntimeMacro>()
+    #appliedMacros = new Map<string, AppliedMacro>()
+    #configuring = false
 
     // ---------------------------------------------------------------------------
     // Metadata
@@ -252,7 +259,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         this.meta.name = name
         this.#metadata.pattern = mergePattern(name, ...this.meta.aliases)
@@ -279,7 +286,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         help.forEach((h) => this.meta.usage.add(h))
         this.invalidateDisplayCache()
@@ -303,7 +310,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         this.meta.category = category
         return this as any
@@ -326,7 +333,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         this.meta.description = description
         return this as any
@@ -349,7 +356,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         this.meta.prefix = prefix
         this._localPrefixCache = null
@@ -373,7 +380,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         aliases.forEach((a) => this.meta.aliases.add(a))
         this.#metadata.pattern = mergePattern(this.#metadata.pattern, ...aliases)
@@ -399,13 +406,13 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         tags.forEach((t) => this.meta.tags.add(t))
         return this as any
     }
 
-    scope<S extends YabaiCommandScope>(scope: S & ScopeAssignable<Scope, S>, hint?: string): Command<S, Metadata, Singleton, Visibility, Global> {
+    scope<S extends YabaiCommandScope>(scope: S & ScopeAssignable<Scope, S>, hint?: string): Command<S, Metadata, Singleton, Visibility, Global, Macros> {
         assertScopeNarrowing(this.meta.scope, scope)
         this.meta.scope = scope as unknown as Scope
         this.meta.scopeHint = hint
@@ -429,7 +436,7 @@ export class Command<
             handler: Metadata['handler']
             subcommand: Metadata['subcommand']
         },
-        Singleton, Visibility, Global
+        Singleton, Visibility, Global, Macros
     > {
         if (hidden) {
             this.meta.usage.clear()
@@ -477,7 +484,7 @@ export class Command<
     onBeforeAction<Fn extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
         priority: number = PRIORITY.BEFORE_ACTION,
-    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global, Macros> {
         if (!Number.isFinite(priority) || priority < PRIORITY.BEFORE_ACTION) throw new RangeError('Before-action priority must follow validation and resolution')
         this.pushHooks('beforeHandle', createHookContainers(fn, undefined, priority))
         return this as any
@@ -485,21 +492,21 @@ export class Command<
 
     onAfterAction<Fn extends YabaiCommandAfterHandler<Scope, Metadata, Singleton>>(
         fn: Fn,
-    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global, Macros> {
         this.pushHooks('afterHandle', createHookContainers(fn))
         return this as any
     }
 
     onError<Fn extends YabaiCommandOnError<Scope, Error, Metadata, Singleton>>(
         fn: Fn,
-    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global, Macros> {
         this.pushHooks('error', createHookContainers(fn))
         return this as any
     }
 
     hears<const Hears extends YabaiCommandHears<Scope>>(
         fn: Hears,
-    ): Command<Scope, Metadata, Singleton, Visibility, Global> {
+    ): Command<Scope, Metadata, Singleton, Visibility, Global, Macros> {
         this.pushHooks('hears', createHookContainers(fn))
         return this as any
     }
@@ -517,7 +524,7 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         this.pushHooks('beforeHandle', createHookContainers(resolver, 'resolve', PRIORITY.RESOLVE))
         return this as any
@@ -538,7 +545,7 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         this.assertScopeOpen()
         const entries = Object.entries(args) as [string, Option][]
@@ -568,7 +575,7 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         this.assertScopeOpen()
         const entries = Object.entries(options) as [string, Option][]
@@ -582,15 +589,28 @@ export class Command<
         return this as any
     }
 
-    action<Handler extends YabaiCommandHandler<Scope, Metadata, Singleton>>(
-        handler: Handler | string,
-    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & { handler: Handler }>, Singleton, Visibility, Global> {
+    action<const Text extends string>(
+        handler: Text,
+    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & {
+        handler: YabaiActionHandler<Scope, Metadata, Singleton, Promise<Text>>
+    }>, Singleton, Visibility, Global, Macros>
+    action<Result>(
+        handler: YabaiActionHandler<Scope, Metadata, Singleton, Result>,
+    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & {
+        handler: YabaiActionHandler<Scope, Metadata, Singleton, Result>
+    }>, Singleton, Visibility, Global, Macros>
+    action<Result, Text extends string>(
+        handler: Text | YabaiActionHandler<Scope, Metadata, Singleton, Result>,
+    ): Command<Scope, Prettify<Omit<Metadata, 'handler'> & {
+        handler: YabaiActionHandler<Scope, Metadata, Singleton, Result | Promise<Text>>
+    }>, Singleton, Visibility, Global, Macros>
+    action(handler: string | YabaiCommandHandler<Scope, Metadata, Singleton>): any {
         if (typeof handler === 'string') {
-            this.handler.push(async () => handler as Awaited<ReturnType<Handler>>)
+            this.handler.push(async () => handler)
         } else {
             this.handler.push(handler)
         }
-        return this as any
+        return this
     }
 
     decorate<const Name extends string, Value>(
@@ -607,7 +627,7 @@ export class Command<
             derive: Singleton['derive']
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         this.assertScopeOpen()
         assertContextKey(name)
@@ -620,7 +640,7 @@ export class Command<
     state<const Name extends string, Value>(
         name: NewFieldName<Name, keyof Singleton['store'] | keyof Object | '__proto__' | 'prototype' | 'constructor'>,
         value: Value,
-    ): Command<Scope, Metadata, Prettify<Omit<Singleton, 'store'> & { store: Singleton['store'] & Record<Name, Value> }>, Visibility, Global> {
+    ): Command<Scope, Metadata, Prettify<Omit<Singleton, 'store'> & { store: Singleton['store'] & Record<Name, Value> }>, Visibility, Global, Macros> {
         this.assertScopeOpen()
         assertNewKeys(this.singleton.store, [name], 'state')
         this.singleton.store[name] = value
@@ -640,7 +660,7 @@ export class Command<
             derive: Singleton['derive'] & R
             store: Singleton['store']
             subcommands: Singleton['subcommands']
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         const handler = async (ctx: YabaiDeriveContext<Scope, Metadata, Singleton>) => {
             const result = await fn(ctx)
@@ -656,9 +676,80 @@ export class Command<
         return this as any
     }
 
+    /** Register reusable declarations without applying them. */
+    macro<const D extends Record<string, MacroFactory<Scope, Metadata, Singleton, Macros>>>(
+        definitions: D & Record<Extract<keyof D, keyof Macros>, never> & MacroDefinitionCheck<D, Macros, MacroExpansion<Scope, Metadata, Singleton, Macros>>,
+    ): Command<Scope, Metadata, Singleton, Visibility, Global, Macros & D> {
+        if (this.#configuring || this.#mounting || this.subcommands.size) throw new MacroError('INVALID_MACRO', 'Register macros before configuring or mounting children')
+        this.#macros = mergeMacroDefinitions(this.#macros, macroEntries(definitions, 'macro definitions') as [string, RuntimeMacro][])
+        return this as any
+    }
+
+    /** Introspection exposes names, not potentially sensitive configuration values. */
+    getMacroNames(): readonly string[] { return Object.freeze([...this.#macros.keys()]) }
+    getAppliedMacroNames(): readonly string[] { return Object.freeze([...this.#appliedMacros.keys()]) }
+
+    /** Expand selected macros into an isolated extension, then commit once. */
+    configure<const C extends MacroConfig<Macros>>(
+        config: C,
+        ...check: ConfigurationCheck<Singleton, Macros, C>
+    ): Command<Scope, ConfiguredMetadata<Metadata, Macros, C>, ConfiguredSingleton<Singleton, Macros, C>, Visibility, Global, Macros> {
+        if (this.#configuring || this.#mounting || this.subcommands.size) throw new MacroError('INVALID_MACRO', 'Configure macros before mounting children')
+        this.#configuring = true
+        try {
+            const draft = new Command<Scope>({ scope: this.meta.scope }) as AnyCommand
+            const next = expandMacros(this.#macros, this.#appliedMacros, config, (_name, effects) => {
+                for (const [key, value] of effects) {
+                    if (value === undefined) continue
+                    switch (key) {
+                        case 'decorator':
+                        case 'state':
+                            for (const [field, data] of macroEntries(value, key)) {
+                                if (key === 'decorator') draft.decorate(field as never, data)
+                                else draft.state(field as never, data)
+                            }
+                            break
+                        case 'arguments':
+                        case 'options':
+                            draft[key](Object.fromEntries(macroEntries(value, key)) as never)
+                            break
+                        case 'category':
+                            if (typeof value !== 'string') throw new MacroError('INVALID_MACRO', 'Macro category must be a string')
+                            draft.category(value)
+                            break
+                        case 'tags':
+                            if (!Array.isArray(value) || !value.every(tag => typeof tag === 'string')) throw new MacroError('INVALID_MACRO', 'Macro tags must be strings')
+                            draft.tags(...value)
+                            break
+                        case 'rateLimit': draft.rateLimit(value as RateLimitOptions); break
+                        case 'cooldown': draft.cooldown(value as CooldownOptions); break
+                        case 'derive':
+                        case 'resolve':
+                        case 'guard':
+                        case 'authorize':
+                        case 'onBeforeAction':
+                        case 'onAfterAction':
+                        case 'onError':
+                        case 'onFinally':
+                            if (typeof value !== 'function') throw new MacroError('INVALID_MACRO', `Macro ${key} must be a function`)
+                            // The public builder owns lifecycle priority, validation and security semantics.
+                            ;(draft[key] as (fn: Function) => unknown)(value)
+                            break
+                        default: throw new MacroError('INVALID_MACRO', `Unsupported macro effect: ${key}`)
+                    }
+                }
+            })
+            if (next.size !== this.#appliedMacros.size) {
+                ;(Command.prototype.use as unknown as (this: AnyCommand, extension: AnyCommand) => void).call(this, draft)
+                this.#appliedMacros = next
+            }
+            return this as any
+        } finally { this.#configuring = false }
+    }
+
     use<NewCommand extends AnyCommand>(
         cmd: NewCommand,
-        ...check: CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>
+        ...check: [...CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>, ...MacroCompositionCheck<Macros, NewCommand['~Macros']>]
     ): Command<
         Scope extends 'all' ? NewCommand['~Scope'] : Scope,
         {
@@ -688,7 +779,7 @@ export class Command<
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
-        }, Visibility, Global
+        }, Visibility, Global, Macros & NewCommand['~Macros']
     > {
         if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
             throw new Error('Cannot compose commands with incompatible scopes')
@@ -698,6 +789,12 @@ export class Command<
         if (cmd.parent || cmd.subcommands.size) throw new ExecutionError('INVALID_POLICY', 'Compose only unmounted leaf extensions')
         if ((this.subcommands.size || this.#mounting) && cmd.resolvedGuards.length) throw new ExecutionError('INVALID_POLICY', 'Resolved authorization requires a leaf command')
         this.assertScopeOpen()
+        const macros = mergeMacroDefinitions(this.#macros, cmd.#macros)
+        const applied = new Map(this.#appliedMacros)
+        for (const [name, entry] of cmd.#appliedMacros) {
+            if (applied.has(name)) throw new MacroError('MACRO_CONFLICT', `Already applied macro in composition: ${name}`)
+            applied.set(name, entry)
+        }
         assertSchemaEntries('arguments', this.meta.arguments, [...cmd.meta.arguments])
         assertSchemaEntries('options', this.meta.options, [...cmd.meta.options])
         for (const key of Reflect.ownKeys(cmd.singleton.decorator)) assertContextKey(key)
@@ -723,12 +820,14 @@ export class Command<
         // Keep the receiving store object stable; values are shared by reference, not deep-merged.
         Object.assign(this.singleton.decorator, cmd.singleton.decorator)
         Object.assign(this.singleton.store, cmd.singleton.store)
+        this.#macros = macros
+        this.#appliedMacros = applied
         return this as any
     }
 
     merge<NewCommand extends AnyCommand>(
         cmd: NewCommand,
-        ...check: CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>
+        ...check: [...CompositionCheck<Singleton, NewCommand['~Singleton'], Scope, NewCommand['~Scope']>, ...MacroCompositionCheck<Macros, NewCommand['~Macros']>]
     ): Command<
         Scope extends 'all' ? NewCommand['~Scope'] : Scope,
         {
@@ -754,7 +853,7 @@ export class Command<
             subcommands: Prettify<
                 Singleton['subcommands'] & NewCommand['~Singleton']['subcommands']
             >
-        }, Visibility, Global
+        }, Visibility, Global, Macros & NewCommand['~Macros']
     > {
         this.use(cmd, ...check)
         this.handler.push(...cmd.handler)
@@ -762,7 +861,7 @@ export class Command<
     }
 
     /** Set visibility before mounting. Local is the default; global is tree-wide, not application-wide. */
-    as<const V extends LifecycleVisibility>(visibility: V): Command<Scope, Metadata, Singleton, V, Global> {
+    as<const V extends LifecycleVisibility>(visibility: V): Command<Scope, Metadata, Singleton, V, Global, Macros> {
         if (visibility !== 'local' && visibility !== 'scoped' && visibility !== 'global') throw new TypeError('Invalid lifecycle visibility')
         if (this.subcommands.size || this.#mounting) throw new TypeError('Set lifecycle visibility before mounting children')
         this.#visibility = visibility
@@ -834,7 +933,7 @@ export class Command<
             subcommands: Singleton['subcommands'] & {
                 [K in SubCommand['~Metadata']['name']]: SubCommand
             }
-        }, Visibility, Global
+        }, Visibility, Global, Macros
     > {
         if (this.#mounting) throw new TypeError('Cannot mount reentrantly on the same parent')
         const inherited = this.#visibility === 'local' ? this.#globalSnapshot : this.scopeSnapshot()

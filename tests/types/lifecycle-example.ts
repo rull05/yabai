@@ -10,3 +10,14 @@ export const kick = new Command()
     .action(async ({ chat, args }) => {
         return await chat.kick(args.target.id) ? 'User removed' : 'Unable to remove user'
     })
+
+// Keep the example exported: declaration emit must preserve the command's
+// public type without naming a nested Baileys dependency.
+export const directResponse = new Command().name('ping').action('pong')
+export const typedResponse = new Command().name('count').state('count', 0)
+    .action(({ store }) => ++store.count)
+
+type Assert<T extends true> = T
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+type DirectResult = Assert<Equal<ReturnType<typeof directResponse['~Metadata']['handler']>, Promise<'pong'>>>
+type TypedResult = Assert<Equal<ReturnType<typeof typedResponse['~Metadata']['handler']>, number>>
