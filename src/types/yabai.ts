@@ -208,7 +208,9 @@ export type NewFieldName<Name extends string, Existing extends PropertyKey> = Na
 )
 
 export type CompositionCheck<A extends SingletonBase, B extends SingletonBase, Parent, Child> =
-  [Parent] extends ['all'] ? CompositionFields<A, B> : [Child] extends ['all' | Parent] ? CompositionFields<A, B> : [never]
+  [keyof B['subcommands']] extends [never]
+    ? [Parent] extends ['all'] ? CompositionFields<A, B> : [Child] extends ['all' | Parent] ? CompositionFields<A, B> : [never]
+    : [never]
 type CompositionFields<A extends SingletonBase, B extends SingletonBase> =
   Extract<ContextKeys<A>, ContextKeys<B>> | Extract<keyof A['store'], keyof B['store']> |
   Extract<keyof A['options'], keyof B['options']> | Extract<keyof A['arguments'], keyof B['arguments']> |

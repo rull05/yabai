@@ -103,7 +103,7 @@ npm run build
 
 ## Notes
 
-Yabai is designed as a thin, expressive layer over Baileys. It focuses on making bot development straightforward while still leaving room for custom integrations and advanced behavior.
+Yabai currently runs on Baileys. Its long-term goal is a type-safe, composable WhatsApp application framework, inspired by ElysiaJS, with specialized execution plans and a transport-independent core. See the [development roadmap and recommended project organization](docs/ROADMAP.md).
 
 ## Development and tests
 
@@ -139,3 +139,20 @@ const counter = new Command()
 ```
 
 See [command type system and migration notes](docs/COMMAND-TYPES.md) for state, lifecycle inference, composition, collision checks, scope and redirect behavior.
+
+
+### Lifecycle and authorization (v1.5)
+
+```ts
+import { Command, stop } from 'yabai'
+
+const protectedCommand = new Command()
+  .name('admin')
+  .scope('group')
+  .guard(({ sender }) => sender.isAdmin() || stop('Permission denied'))
+  .cooldown({ duration: 5000, scope: 'sender', response: 'Please wait' })
+  .action(() => 'Authorized')
+  .onFinally((_, outcome) => { console.log(outcome.kind) })
+```
+
+See [lifecycle and authorization](docs/LIFECYCLE.md) for the new guards, control results, rate policies, finalizers, redirect safety, migration notes and verification limitations.

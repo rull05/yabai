@@ -1,0 +1,76 @@
+# YabaiJS development roadmap
+
+**Vision:** The ElysiaJS equivalent for WhatsApp applications: an ergonomic, high-performance, type-safe application framework, not merely a command handler or transport wrapper.
+
+Pillars:
+
+- Type-safe composition: infer accumulated state, schemas, plugins, macros and lifecycle context through the fluent API.
+- Declarative execution: commands declare validation, authorization, context and execution requirements.
+- Specialized runtime execution: normalize and compile declarations into reusable execution plans; keep the dynamic executor as a reference implementation.
+
+Prefer explicit composition, bounded caches, minimal dependencies, stable runtime/type correspondence and benchmarks over speculative optimizations. Prioritize architectural quality before v2.0.0 compatibility. The planned API is not a promise that every proposed signature is final.
+
+## Release milestones
+
+| Release | Scope | Acceptance gate |
+| --- | --- | --- |
+| 1.0.1–1.4.0 | Foundation, indexed routing, modular execution, schema engine, typed command context | Existing runtime/type regression tests; local build |
+| 1.5.0 | Lifecycle and authorization (candidate) | Strict guards, controls, outcomes, inherited quotas, redirect bounds; no bypass in supported dispatch paths |
+| 1.6.0 | Scoped lifecycle propagation and command groups | Separate message scope and visibility; explicit inheritance and conflicts; nested/redirect/reload tests |
+| 1.7.0 | Typed macro expansion | Typed input and inferred context; recursive expansion bounds; no hot-path expansion |
+| 1.8.0 | Generic application and plugin engine | Sync/async dependencies, deduplication, cycle detection, startup rollback and reverse shutdown; typed composition |
+| 1.9.0 | Named models and advanced schemas | Structured collections, input/output types, transforms, async validation, Standard Schema interoperability; precise errors |
+| 1.10.0 | Lexer and argument grammar | Quotes, escapes, variadics, rest and repeated flags; source positions; parser/validation separation |
+| 1.11.0 | Execution compiler | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |
+| 1.12.0 | Context dependencies and lazy resolution | Lightweight envelopes, explicit requirements, no unnecessary metadata requests; conservative optional inference |
+| 1.13.0 | Tracing | Structured stage timings and correlation, low disabled overhead, privacy-safe default fields |
+| 1.14.0 | Scheduler | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |
+| 1.15.0 | Events and conversations | Typed messaging events, isolated session state and collectors, timeout/cancellation; unrelated users unaffected |
+| 1.16.0 | Manifests and developer tooling | Introspection, help generation, CLI, project generator, minimal/standard/modular/monorepo starter templates |
+| 1.17.0 | Transport boundary | Core without Baileys dependencies, adapter capability declarations and conformance tests; alternative adapter prototypes |
+| 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
+
+Versions are milestones, not dates. Alternative transports require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.
+
+## Architecture direction
+
+Declaration -> composition (dependencies, visibility, macro/model resolution) -> normalized command IR -> compiler (router, schema, lifecycle, context requirements) -> runtime -> transport adapter. Compile once per unchanged declaration/dependency revision; invalidate on hot reload. Prefer closures initially. Generated JavaScript and handler source analysis may be explored later; neither should become a security or correctness dependency. Use explicit context requirements with safe fallback.
+
+## Application project organization
+
+Recommend feature-first modular composition, with optional infrastructure plugins and independent services. Small bots can stay in one file and add structure as required.
+
+```text
+my-bot/
+  src/
+    index.ts             # start/stop entry point
+    app.ts               # explicit application composition
+    config/
+    plugins/             # database, authentication, logger, cache
+    modules/
+      economy/
+        index.ts         # public feature composition
+        model.ts         # schemas
+        service.ts       # framework-independent business logic
+        repository.ts    # persistence, if needed
+        commands/        # thin WhatsApp handlers
+      moderation/
+        index.ts
+        policy.ts
+        commands/
+    events/
+    shared/
+  tests/
+  storage/               # runtime data, never commit auth sessions
+  .env.example
+  package.json
+  tsconfig.json
+```
+
+Dependencies point from application to commands/modules to services/repositories, not back into `app.ts`. Explicit typed registration is preferred to filesystem discovery for normal applications; dynamic loading remains useful when type guarantees cannot be preserved. Add official project scaffolding in 1.16.0; alternative transport templates follow transport support.
+
+## Release process
+
+Start from the previous tagged source archive where available. Produce a candidate ZIP and Git patch, record the baseline and limitations, and verify runtime tests, type assertions, full build, relevant integration/security tests and benchmarks before tagging. Never mark a mock-only build as stable. Include a migration note for changed behavior. Branch names use `develop/X.Y.Z`, tags use `vX.Y.Z`, and stable source archives use `yabai-vX.Y.Z-stable.zip` from `git archive`.
+
+For 1.5.0 see [Lifecycle and authorization](LIFECYCLE.md). Next: 1.6.0, scoped lifecycle propagation and command groups.

@@ -1,3 +1,5 @@
+export * from './command/control.js'
+export type { RateLimitOptions, CooldownOptions, RateLimitScope } from './command/policy.js'
 export { Command } from './command/command.js'
 export type { InferContext } from './command/command.js'
 export { isResponse, response } from './command/response.js'
