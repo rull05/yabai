@@ -12,6 +12,7 @@ export function redirectPath(message: object, target: AnyCommand): readonly AnyC
 }
 
 type RedirectAccess = {
+    prepare?(command: AnyCommand, message: AnyYabaiMessage): Promise<void> | undefined
     acceptsScope(command: AnyCommand, kind: AnyYabaiMessage['kind']): boolean
     buildContext(command: AnyCommand, yabai: Yabai<any, any>, msg: AnyYabaiMessage, match: YabaiCommandMatchResult, conn: WASocket): AnyYabaiContext
 }
@@ -79,6 +80,8 @@ export function createRedirectFunction(
 
         const newMessage = msg.clone({ text: modifications.text ?? msg.text })
         redirectPaths.set(newMessage, [...path, targetCommand])
+        const hydration = access.prepare?.(targetCommand, newMessage)
+        if (hydration) await hydration
         const redirectCtx = access.buildContext(targetCommand, yabai, newMessage, redirectMatch, conn)
 
         await targetCommand.runCommand(targetCommand, redirectCtx as AnyYabaiContext)

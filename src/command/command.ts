@@ -50,6 +50,8 @@ import type { PrefixCache } from './prefix.js'
 import { sendCommandResponse } from './response.js'
 import type { RuntimeMetadata } from './metadata.js'
 import { matchCommand } from './matcher.js'
+import { hasDeferredGroupContext, prepareGroupContext } from '../message/message.js'
+import { constantAction, isContextFreeAction, type ContextRequirement, type ContextRequirementInfo } from './prism.js'
 import { buildContext, createRedirectFunction, redirectPath } from './context.js'
 import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } from './context-fields.js'
 import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
@@ -212,6 +214,7 @@ export class Command<
     private _globalPrefixCache: PrefixCache | null = null
     private _displayCache: string | null = null
     private _subcommandsCache: Readonly<Singleton['subcommands']> | null = null
+    #contextRequirement?: ContextRequirement
     #executionRevision = 0
     #planSequence = 0
     #compiled?: { dependencies: readonly [AnyCommand, number][]; handlers: readonly unknown[]; plan: ExecutionPlan }
@@ -646,11 +649,38 @@ export class Command<
     }>, Singleton, Visibility, Global, Macros>
     action(handler: string | YabaiCommandHandler<Scope, Metadata, Singleton>): any {
         if (typeof handler === 'string') {
-            this.handler.push(async () => handler)
+            this.handler.push(constantAction(handler))
         } else {
             this.handler.push(handler)
         }
         return this
+    }
+
+    /** Explicitly request group metadata, or opt a pure action into the basic context contract. */
+    requires(...requirements: ContextRequirement[]): this {
+        if (requirements.some(value => value !== 'basic' && value !== 'groupMetadata')) throw new TypeError('Invalid context requirement')
+        if (requirements.includes('groupMetadata')) this.#contextRequirement = 'groupMetadata'
+        else if (requirements.includes('basic') && this.#contextRequirement !== 'groupMetadata') this.#contextRequirement = 'basic'
+        return this
+    }
+
+    /** Resolve against live declarations, including public handler mutations and ancestor policies. */
+    getContextRequirements(): ContextRequirementInfo { return this.#resolveContextRequirements() }
+
+    #resolveContextRequirements(): ContextRequirementInfo {
+        if (this.#contextRequirement === 'groupMetadata') return Object.freeze({ requirement: 'groupMetadata', reason: 'explicit' })
+        for (let current: AnyCommand | undefined = this.parent; current; current = current.parent) {
+            if (current.#contextRequirement === 'groupMetadata') return Object.freeze({ requirement: 'groupMetadata', reason: 'inherited' })
+            if (current.earlyGuards.length || current.ratePolicies.length) return Object.freeze({ requirement: 'groupMetadata', reason: 'lifecycle' })
+        }
+        if (this.earlyGuards.length || this.resolvedGuards.length || this.ratePolicies.length || this.finalizers.length || this.#wrappers.length ||
+            this.#metadata.arguments.size || this.#metadata.options.size || Object.values(this.event).some(hooks => hooks?.length)) {
+            return Object.freeze({ requirement: 'groupMetadata', reason: 'lifecycle' })
+        }
+        if (this.#contextRequirement === 'basic') return Object.freeze({ requirement: 'basic', reason: 'explicit' })
+        return this.handler.length && this.handler.every(isContextFreeAction)
+            ? Object.freeze({ requirement: 'basic', reason: 'constant' })
+            : Object.freeze({ requirement: 'groupMetadata', reason: 'unknown' })
     }
 
     /** Wrap each local action, after all guards, validation and admission. First registered is outermost. */
@@ -771,6 +801,10 @@ export class Command<
                             if (!Array.isArray(value) || !value.every(tag => typeof tag === 'string')) throw new MacroError('INVALID_MACRO', 'Macro tags must be strings')
                             draft.tags(...value)
                             break
+                        case 'requires':
+                            if (value !== 'groupMetadata') throw new MacroError('INVALID_MACRO', 'Macro requirements may only request groupMetadata')
+                            draft.requires(value)
+                            break
                         case 'rateLimit': draft.rateLimit(value as RateLimitOptions); break
                         case 'cooldown': draft.cooldown(value as CooldownOptions); break
                         case 'derive':
@@ -865,6 +899,7 @@ export class Command<
         this._globalPrefixCache = null
         this.invalidateDisplayCache()
         this.event = mergeHooks(this.event, cmd.event)
+        if (cmd.#contextRequirement === 'groupMetadata') this.#contextRequirement = 'groupMetadata'
         this.#wrappers.push(...cmd.#wrappers as unknown as ActionWrapper<YabaiContext<Scope, Metadata, Singleton>>[])
         this.earlyGuards.push(...cmd.earlyGuards)
         this.resolvedGuards.push(...cmd.resolvedGuards)
@@ -1116,7 +1151,12 @@ export class Command<
         if (!this.acceptsScope(message.kind)) return
 
         // Hears hooks can consume the message before command matching
-        if (await processHearsHooks(message, this.getHooks('hears'))) return
+        const hears = this.getHooks('hears')
+        if (hears?.length) {
+            const hydration = prepareGroupContext(message)
+            if (hydration) await hydration
+        }
+        if (await processHearsHooks(message, hears)) return
 
         const match = this.matchCommand(message, prefix)
         if (!match) return
@@ -1142,6 +1182,11 @@ export class Command<
         if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
         if (!target.acceptsScope(context.kind)) return
         if (!target.handler.length && target.subcommands.size) return
+        if (hasDeferredGroupContext(context) && (target.constructor !== Command || target.#resolveContextRequirements().requirement === 'groupMetadata')) {
+            await prepareGroupContext(context)
+            if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
+            if (!target.acceptsScope(context.kind)) return
+        }
         if (context.yabai?.executionMode === 'compiled') {
             await target.executionPlan().execute(context)
         } else await executeCommand(target, context, target.executionAccess())
@@ -1268,6 +1313,7 @@ export class Command<
     ): YabaiContextRedirect {
         return createRedirectFunction(yabai, msg, cmdMatch, conn, path, {
             acceptsScope: (command, kind) => command.acceptsScope(kind),
+            prepare: (command, message) => command.constructor !== Command || command.runCommand !== Command.prototype.runCommand ? prepareGroupContext(message) : undefined,
             buildContext: (command, bot, message, match, socket) => command.buildContext(bot, message, match, socket) as AnyYabaiContext,
         })
     }

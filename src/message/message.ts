@@ -29,6 +29,7 @@ import {
 } from '../types/index.js'
 import { parseMention } from '../utils/index.js'
 
+import { ContextUnavailableError } from '../command/prism.js'
 import { GroupChat } from '../chat/group-chat.js'
 import { PrivateChat } from '../chat/private-chat.js'
 import { GroupSender } from '../participant/group-sender.js'
@@ -46,57 +47,124 @@ import { getInnerMessage, getMentions, parseChatId, parseSenderId } from './util
 type DownloadType = 'buffer' | 'stream'
 type DownloadResult<T extends DownloadType> = T extends 'buffer' ? Buffer : Transform
 
+/** Internal lightweight routing envelope; no participant or quoted-message construction. */
+export function readMessageEnvelope(webMessage: WAMessage) {
+  const message = normalizeMessageContent(webMessage.message)!
+  return { message, text: getMessageText(message) }
+}
+type Envelope = ReturnType<typeof readMessageEnvelope>
+type MetadataLoader = (jid: string) => Promise<void>
+const groupFields = ['chat', 'sender', 'quoted', 'mentions'] as const
+type GroupField = typeof groupFields[number]
+type HydratedGroup = Pick<AnyYabaiMessage, GroupField>
+type DeferredGroup = {
+  load: MetadataLoader
+  resolve: () => Promise<HydratedGroup>
+  getters: Map<GroupField, () => never>
+}
+const deferredGroups = new WeakMap<object, DeferredGroup>()
+
+/** No asynchronous work for already hydrated or ordinary messages. */
+export function hasDeferredGroupContext(message: object): boolean { return deferredGroups.has(message) }
+
+export function prepareGroupContext(message: object): Promise<void> | undefined {
+  const state = deferredGroups.get(message)
+  if (!state) return
+  return state.resolve().then(full => {
+    for (const field of groupFields) {
+      // Preserve explicit overrides made on a clone; never invoke a lazy getter.
+      if (Object.getOwnPropertyDescriptor(message, field)?.get !== state.getters.get(field)) continue
+      Object.defineProperty(message, field, { value: full[field], writable: true, enumerable: true, configurable: true })
+    }
+    deferredGroups.delete(message)
+  })
+}
+
 export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   public readonly kind: Kind
 
   webMessage: WAMessage
   message: proto.IMessage
-  chat: YabaiChat<Kind>
-  sender: YabaiSender<Kind>
+  chat!: YabaiChat<Kind>
+  sender!: YabaiSender<Kind>
   key: WAMessage['key']
 
-  quoted: AnyYabaiMessage | null
+  quoted!: AnyYabaiMessage | null
   msg: ReturnType<typeof getInnerMessage>
   mimetype: string
   type: MessageObjectKeys | 'conversation'
-  mentions: YabaiSender<YabaiMessageKind>[]
+  mentions!: YabaiSender<YabaiMessageKind>[]
   isViewonce: boolean
   text: string
 
   protected _conn: WASocket
   protected _yabai: Yabai<any, any>
 
-  private constructor(yabai: Yabai<any, any>, webMessage: WAMessage, conn: WASocket) {
+  private constructor(yabai: Yabai<any, any>, webMessage: WAMessage, conn: WASocket, envelope?: Envelope, load?: MetadataLoader) {
     this.webMessage = webMessage
     this._conn = conn
     this._yabai = yabai
 
-    this.chat = this.buildChat()
-    this.sender = this.buildSender(this.chat, this.chat.isGroup())
+    const group = isJidGroup(webMessage.key.remoteJid!) === true
+    const deferred = group && load !== undefined
+    this.kind = (group ? 'group' : 'private') as Kind
+    if (deferred) {
+      const getters = new Map<GroupField, () => never>()
+      let pending: Promise<HydratedGroup> | undefined
+      const state: DeferredGroup = {
+        load,
+        getters,
+        resolve: () => pending ??= (async () => {
+          await load(webMessage.key.remoteJid!)
+          const chat = this.buildChat()
+          const sender = this.buildSender(chat, true)
+          const quoted = this.parseQuoted(this.msg)
+          const mentions = this.buildMentions(this.msg, chat)
+          return { chat, sender, quoted, mentions }
+        })(),
+      }
+      for (const field of groupFields) {
+        const getter = () => { throw new ContextUnavailableError(field) }
+        getters.set(field, getter)
+        Object.defineProperty(this, field, {
+          get: getter,
+          set(value) { Object.defineProperty(this, field, { value, writable: true, enumerable: true, configurable: true }) },
+          enumerable: true, configurable: true,
+        })
+      }
+      deferredGroups.set(this, state)
+    } else {
+      this.chat = this.buildChat()
+      this.sender = this.buildSender(this.chat, this.chat.isGroup())
+    }
 
-    this.kind = (isJidGroup(this.chat.id) ? 'group' : 'private') as Kind
-
-    const message = normalizeMessageContent(webMessage.message)
+    const { message, text } = envelope ?? readMessageEnvelope(webMessage)
     const type = getContentType(message) as keyof WAMessage
     const innerMessage = getInnerMessage(message!, type as MessageObjectKeys)
 
     this.message = message!
     this.type = (type || '') as MessageObjectKeys
-    this.quoted = this.parseQuoted(innerMessage)
     this.msg = innerMessage
     this.mimetype = getMimetype(this.message)
-    this.mentions = this.getMentions(innerMessage)
+    if (!deferred) {
+      this.quoted = this.parseQuoted(innerMessage)
+      this.mentions = this.getMentions(innerMessage)
+    }
     this.isViewonce = isViewonce(this.type, this.message)
-    this.text = getMessageText(this.message)
+    this.text = text
     this.key = webMessage.key
   }
 
   clone(overrides?: Partial<YabaiMessage<Kind>>): YabaiMessage<Kind> {
     const cloned = Object.create(Object.getPrototypeOf(this))
-    Object.assign(cloned, this, overrides)
+    const deferred = deferredGroups.get(this)
+    if (deferred) {
+      Object.defineProperties(cloned, Object.getOwnPropertyDescriptors(this))
+      deferredGroups.set(cloned, deferred)
+      Object.assign(cloned, overrides)
+    } else Object.assign(cloned, this, overrides)
     return cloned
   }
-  
 
   static create(
     yabai: Yabai<any, any>,
@@ -104,6 +172,11 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     conn: WASocket,
   ): YabaiMessage<'group'> | YabaiMessage<'private'> {
     return new YabaiMessage(yabai, message, conn) as AnyYabaiMessage
+  }
+
+  /** @internal Only dispatch may create an unhydrated group context. */
+  static createDeferred(yabai: Yabai<any, any>, message: WAMessage, conn: WASocket, load: MetadataLoader, envelope?: Envelope): AnyYabaiMessage {
+    return new YabaiMessage(yabai, message, conn, envelope, load) as AnyYabaiMessage
   }
 
 
@@ -230,7 +303,8 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       options as MiscMessageGenerationOptions,
     )
     if (!waMessage) throw new Error('Failed to send message')
-    return YabaiMessage.create(this._yabai, waMessage, this._conn)
+    const deferred = deferredGroups.get(this)
+    return deferred ? YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, deferred.load) : YabaiMessage.create(this._yabai, waMessage, this._conn)
   }
 
   async react(emoji?: string) {
@@ -280,7 +354,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   }
 
   isGroup(): this is YabaiMessage<'group'> {
-    return isJidGroup(this.chat.id) === true
+    return deferredGroups.has(this) ? this.kind === 'group' : isJidGroup(this.chat.id) === true
   }
 
   isPrivate(): this is YabaiMessage<'private'> {
@@ -288,13 +362,17 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   }
 
   getMentions(innerMessage: ReturnType<typeof getInnerMessage>): YabaiSender<YabaiMessageKind>[] {
+    return this.buildMentions(innerMessage, this.chat)
+  }
+
+  private buildMentions(innerMessage: ReturnType<typeof getInnerMessage>, chat: YabaiChat<Kind>): YabaiSender<YabaiMessageKind>[] {
     const mentions = getMentions(innerMessage)
-    if (this.isGroup()) {
+    if (chat.isGroup()) {
       return mentions.map((id) => {
-        const participant = this.chat.findParticipant(id)
+        const participant = (chat as GroupChat).findParticipant(id)
         if (!participant) return this.buildPrivateSender({ id })
         return this.buildGroupSender(
-          this.chat as GroupChat,
+          chat as GroupChat,
           {
             id: participant.id,
             pn: participant.pn,

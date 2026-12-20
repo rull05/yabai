@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -21,7 +21,8 @@
     "benchmark:schema": "npm run build && node benchmarks/schema.mjs",
     "test:declarations": "tsc -p tsconfig.declarations.json",
     "benchmark:parser": "npm run build && node benchmarks/parser.mjs",
-    "benchmark:compiler": "npm run build && node benchmarks/compiler.mjs"
+    "benchmark:compiler": "npm run build && node benchmarks/compiler.mjs",
+    "benchmark:prism": "npm run build && node benchmarks/prism.mjs"
   },
   "repository": {
     "type": "git",

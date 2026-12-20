@@ -23,11 +23,12 @@ import {
 } from '../types/index.js'
 import { mergeDeep } from '../utils/index.js'
 
-import type { Command } from '../command/command.js'
+import { Command } from '../command/command.js'
+import type { ContextMode } from '../command/prism.js'
 import type { ExecutionMode } from '../command/compiler.js'
 import { buildAdapter } from '../baileys/adapter.js'
 import { EMPTY_STRING } from '../constants.js'
-import { YabaiMessage } from '../message/message.js'
+import { YabaiMessage, prepareGroupContext, readMessageEnvelope } from '../message/message.js'
 
 import { CommandRegistry, CommandEntry } from './command-registry.js'
 import { GroupMetadataResolver } from './group-metadata-resolver.js'
@@ -54,6 +55,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public readonly authState: MaybePromise<AuthState>
 
   #executionMode: ExecutionMode = 'dynamic'
+  #contextMode: ContextMode = 'eager'
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
@@ -135,6 +137,17 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   get store(): S['store'] { return this.applicationContext.store }
   get pluginNames(): readonly string[] { return this.#application?.pluginNames ?? Object.freeze([]) }
   get applicationPhase(): ApplicationPhase { return this.#application?.phase ?? 'standalone' }
+
+  get contextMode(): ContextMode { return this.#contextMode }
+
+  useContextMode(mode: ContextMode): this {
+    if (mode !== 'eager' && mode !== 'prism') throw new TypeError('Invalid context mode')
+    this.#contextMode = mode
+    return this
+  }
+
+  /** Opt into deferred group context preparation. Independent of execution compilation. */
+  prism(): this { return this.useContextMode('prism') }
 
   get executionMode(): ExecutionMode { return this.#executionMode }
 
@@ -269,20 +282,35 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
         return this
       }
 
-      if (isJidGroup(message.key.remoteJid)) {
-        await this.#groupMetadataResolver.ensureCached(message.key.remoteJid, conn, this.caches)
+      const group = isJidGroup(message.key.remoteJid)
+      const deferred = group && this.#contextMode === 'prism' && this.listenerCount('message') === 0 && this.emit === Yabai.prototype.emit
+      let msg: AnyYabaiMessage
+      let candidates: AnyCommand[]
+      let prefix = this.config.prefix
+      if (deferred) {
+        const envelope = readMessageEnvelope(message)
+        candidates = this.#registry.resolve(envelope.text, prefix)
+        if (!candidates.length) return this
+        msg = YabaiMessage.createDeferred(this, message, conn,
+          jid => this.#groupMetadataResolver.ensureCached(jid, conn, this.caches), envelope)
+      } else {
+        if (group) await this.#groupMetadataResolver.ensureCached(message.key.remoteJid, conn, this.caches)
+        msg = YabaiMessage.create(this, message, conn)
+        this.emit('message', msg)
+        prefix = this.config.prefix
+        candidates = this.#registry.resolve(String(msg.text ?? ''), prefix)
       }
 
-      const msg = YabaiMessage.create(this, message, conn)
-      this.emit('message', msg)
-
-      const prefix = this.config.prefix
-
       await Promise.allSettled(
-        this.#registry.resolve(String(msg.text ?? ''), prefix).map(async (cmd) => {
+        candidates.map(async (cmd) => {
           try {
             if (this.#application && !this.#application.owns(cmd, true)) return
-            await cmd.handle(this, msg.clone() as AnyYabaiMessage, conn, prefix)
+            const clone = msg.clone() as AnyYabaiMessage
+            // External command implementations may inspect arbitrary context before matching.
+            if (deferred && (cmd.constructor !== Command || cmd.handle !== Command.prototype.handle || cmd.runCommand !== Command.prototype.runCommand)) {
+              await prepareGroupContext(clone)
+            }
+            await cmd.handle(this, clone, conn, prefix)
           } catch (err) {
             this.logger.error({ err, command: cmd.meta.name }, 'Failed to dispatch command')
           }
