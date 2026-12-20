@@ -6,6 +6,7 @@ import P from 'pino'
 
 import {
   AnyCommand,
+  EmptySingleton,
   AnyYabaiMessage,
   BaileysConnectedCallback,
   BaileysConnection,
@@ -182,6 +183,19 @@ export class Yabai extends EventEmitter {
   register(cmd: AnyCommand, filepath?: string): this {
     this.#registry.register(cmd, filepath)
     return this
+  }
+
+  /** Register a named command tree. Group declarations are global within that tree. */
+  group<const Name extends string, Result extends AnyCommand>(
+    name: Name,
+    configure: (group: Command<'all', Omit<Command['~Metadata'], 'name' | 'pattern'> & { name: Name; pattern: `${Name}` }, EmptySingleton, 'global'>) => Result,
+  ): this {
+    if (!name || /\s/.test(name)) throw new TypeError('Group name must be a single nonempty token')
+    const root = new Command().name(name).as('global')
+    const result = configure(root)
+    if ((result as AnyCommand) !== root || result.meta.name !== name) throw new TypeError('Group callback must return its supplied builder with the original name')
+    if (!Object.keys(result.getSubcommands()).length) throw new TypeError('Group must have at least one child')
+    return this.register(result)
   }
 
   removeCommand(filepath: string): this {
