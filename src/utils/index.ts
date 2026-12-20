@@ -41,6 +41,7 @@ export function mergePattern(
   addFlagsFrom(base)
   for (const a of aliases) addFlagsFrom(a)
   flagSet.delete('g')
+  flagSet.delete('y')
 
   const flags = Array.from(flagSet).join('')
 
@@ -87,13 +88,17 @@ export const mergeHooks = (a: Partial<HookStore>, b: Partial<HookStore>): HookSt
   }
 }
 
-export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== 'object' || v === null) return false
+  const prototype = Object.getPrototypeOf(v)
+  return prototype === Object.prototype || prototype === null
+}
 
 export const mergeDeep = <T extends Record<string, unknown>>(a: T, b: Partial<T>): T => {
   const result: Record<string, unknown> = { ...a }
 
   for (const key of Object.keys(b)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
     const av = a[key]
     const bv = b[key]
 
@@ -113,6 +118,7 @@ export function mergeMeta<T extends Record<string, any>>(base: T, next: Partial<
   const out: any = { ...base }
 
   for (const key of Object.keys(next)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
     const a = base[key]
     const b = next[key]!
 
@@ -151,6 +157,7 @@ export const humanizeArray = (names: Array<string>, lastSeparator = 'or') => {
 export const isYabaiOption = (obj: any): obj is Option<any> => {
   return (
     obj &&
+    (typeof obj === 'object' || typeof obj === 'function') &&
     'validate' in obj &&
     typeof obj.validate === 'function' &&
     '~Value' in obj &&

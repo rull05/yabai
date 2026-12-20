@@ -7,7 +7,7 @@
     "module": "nodenext",
     "target": "es2022",
     "moduleResolution": "nodenext",
-    "types": [],
+    "types": ["node"],
     // For nodejs:
     "lib": ["ESNext", "dom", "ESNext.Array"],
     // "types": ["node"],

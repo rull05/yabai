@@ -1,4 +1,3 @@
-import { EMPTY_STRING } from '../index.js'
 import type { MaybeArray } from '../types/index.js'
 
 export interface PrefixCache {
@@ -23,7 +22,7 @@ export function normalizePrefixes(input: MaybeArray<string> | undefined | false)
  * Sorts prefixes longest-first so the first match is always the most specific.
  */
 export function sortPrefixesDesc(list: string[]): string[] {
-  const filtered = list.filter((p) => p !== EMPTY_STRING)
+  const filtered = [...new Set(list)]
   filtered.sort((a, b) => b.length - a.length)
   return filtered
 }
@@ -32,5 +31,5 @@ export function sortPrefixesDesc(list: string[]): string[] {
  * Builds a stable cache key from prefix input.
  */
 export function buildPrefixCacheKey(input: MaybeArray<string>): string {
-  return Array.isArray(input) ? input.join('\u0000') : String(input)
+  return JSON.stringify(normalizePrefixes(input))
 }

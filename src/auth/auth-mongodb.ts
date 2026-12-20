@@ -50,7 +50,7 @@ const connectToMongoDB = async (
     }`
   }
 
-  logger.debug(`Connecting to MongoDB: ${uri}`)
+  logger.debug('Connecting to MongoDB')
 
   try {
     const client = new MongoClient(uri)
