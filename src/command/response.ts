@@ -2,7 +2,8 @@ import { AnyMessageContent } from 'baileys'
 import axios from 'axios'
 import { fileTypeFromBuffer } from 'file-type'
 
-import { isPlainObject, isUrlValid, media } from '../utils/index.js'
+import type { YabaiContext } from '../types/index.js'
+import { isPlainObject, isPromise, isUrlValid, media } from '../utils/index.js'
 
 interface ResponseOptions {
   caption?: string
@@ -100,4 +101,27 @@ export async function response(
 
   const buffer = await resolveInputToBuffer(data as string | Buffer)
   return buildMediaResponse(buffer, { caption, fileName })
+}
+
+/** Deliver handler results in order; subclasses can intercept nested replies. */
+export async function sendCommandResponse(
+    ctx: YabaiContext<any, any, any>,
+    result: unknown,
+    respond: (ctx: YabaiContext<any, any, any>, result: unknown) => Promise<void> = sendCommandResponse,
+): Promise<void> {
+    if (isPromise(result)) result = await result
+
+    if (typeof result === 'string') {
+        await ctx.reply({ text: result })
+        return
+    }
+
+    if (Array.isArray(result)) {
+        for (const item of result) {
+            await respond(ctx, item)
+        }
+        return
+    }
+
+    if (isResponse(result)) await ctx.reply(result)
 }

@@ -50,3 +50,11 @@ export function mergeHookResult(
     }
   }
 }
+
+export const PRIORITY = {
+    DERIVE: 1,
+    OPTIONS: 2,
+    ARGUMENTS: 3,
+    RESOLVE: 4,
+    BEFORE_ACTION: 5,
+} as const
