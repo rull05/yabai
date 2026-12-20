@@ -245,3 +245,7 @@ See [macro declarations, typed nested configuration and limitations](docs/MACROS
 ### Execution compiler (v1.11)
 
 Enable reusable closure-based execution plans with `app.compile()`. Use `app.useExecutionMode('dynamic')` to return to the reference interpreter. See [execution compiler](docs/COMPILER.md) for invalidation, action wrappers, differential tests and benchmarks.
+
+### Prism (optional group context optimization)
+
+Use `app.prism()` to defer group metadata until a command needs full context. Constant replies and unmatched group messages can avoid metadata requests, while security policies and unknown callbacks retain full context. See [Prism](docs/PRISM.md) for the explicit requirement API, fallback behavior, and benchmarks.

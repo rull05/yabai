@@ -1,3 +1,5 @@
+export { ContextUnavailableError } from './command/prism.js'
+export type { ContextMode, ContextRequirement, ContextRequirementInfo } from './command/prism.js'
 export type { ActionWrapper } from './command/wrapper.js'
 export type { ExecutionMode, ExecutionPlanInfo } from './command/compiler.js'
 export { MacroError } from './command/macro.js'

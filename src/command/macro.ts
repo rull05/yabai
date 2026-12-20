@@ -12,6 +12,7 @@ export type MacroInput<F> = F extends (...args: infer A) => unknown ? A extends 
 export type MacroConfig<R extends MacroRegistry> = { [K in keyof R]?: MacroInput<R[K]> }
 export type MacroExpansion<S extends YabaiCommandScope, M extends CommandMetadata<S>, T extends SingletonBase, R extends MacroRegistry> = {
     configure?: MacroConfig<R>
+    requires?: 'groupMetadata'
     decorator?: Record<string, unknown>
     state?: Record<string, unknown>
     arguments?: Record<string, ModelReference<T['models']>>
@@ -104,7 +105,7 @@ export class MacroError extends Error {
 }
 export type RuntimeMacro = (input: unknown) => object
 export type AppliedMacro = Readonly<{ factory: RuntimeMacro; input: unknown }>
-const EFFECTS = new Set(['configure', 'decorator', 'state', 'arguments', 'options', 'derive', 'resolve', 'guard', 'authorize', 'rateLimit', 'cooldown', 'onBeforeAction', 'onAfterAction', 'onError', 'onFinally', 'category', 'tags'])
+const EFFECTS = new Set(['configure', 'requires', 'decorator', 'state', 'arguments', 'options', 'derive', 'resolve', 'guard', 'authorize', 'rateLimit', 'cooldown', 'onBeforeAction', 'onAfterAction', 'onError', 'onFinally', 'category', 'tags'])
 export function macroEntries(value: unknown, label: string): [string, unknown][] {
     if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new MacroError('INVALID_MACRO', `${label} must be a plain object`)
