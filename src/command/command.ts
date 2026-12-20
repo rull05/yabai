@@ -25,7 +25,6 @@ import type {
     SingletonBase,
 } from '../types/index.js'
 import {
-    esc,
     isYabaiOption,
     isPlainObject,
     isPromise,
@@ -43,10 +42,8 @@ import { buildPrefixCacheKey, NO_PREFIX_LIST, normalizePrefixes, sortPrefixesDes
 import type { PrefixCache } from './prefix.js'
 import { isResponse } from './response.js'
 
-// MaxListenersExceededWarning.
-process.setMaxListeners(20)
-
 const WHITESPACE_RE = /\s+/
+const parsedFlags = new WeakMap<object, ReturnType<typeof parseFlags>>()
 
 
 const PRIORITY = {
@@ -173,7 +170,7 @@ export class Command<
         Singleton
     > {
         this.meta.name = name
-        this.meta.pattern = new RegExp(`^${esc(name)}$`)
+        this.meta.pattern = mergePattern(name, ...this.meta.aliases)
         this.invalidateDisplayCache()
         return this as any
     }
@@ -432,21 +429,23 @@ export class Command<
 
         const handler = (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
             const data: Record<string, unknown> = {}
+            const positions = Array.from(ctx.command.meta.arguments.keys())
 
             for (let i = 0; i < entries.length; i++) {
                 const [name, option] = entries[i]
-                const rawValue = ctx.args[i]
+                const position = positions.indexOf(name)
+                const rawValue = ctx.args[position]
 
                 if (isYabaiOption(option)) {
                     const validated = validateOption(option as any, rawValue, ctx as any, {
-                        args: { position: i, value: rawValue },
+                        args: { position, value: rawValue },
                     })
                     if (validated.errors.length > 0) {
                         throw new ValidationError(validated.errors.map((e: any) => e.message).join('\n'))
                     }
                     if (validated.value !== undefined) data[name] = validated.value
                     // @ts-ignore
-                } else if (isPlainObject(option) && typeof option.parse === 'function') {
+                } else if (option && typeof (option as any).parse === 'function') {
                     //  @ts-ignore
                     data[name] = option.parse(rawValue)
                 }
@@ -479,7 +478,12 @@ export class Command<
         entries.forEach(([name, flag]) => this.meta.options.set(name, flag))
 
         const handler = (ctx: YabaiContext<Scope, Metadata, Singleton>) => {
-            const { flags, rest, errors } = parseFlags(ctx.query, options)
+            let parsed = parsedFlags.get(ctx)
+            if (!parsed) {
+                parsed = parseFlags(ctx.query, Object.fromEntries(ctx.command.meta.options))
+                parsedFlags.set(ctx, parsed)
+            }
+            const { flags, rest, errors } = parsed
             if (errors.length > 0) {
                 throw new Error(`Flag parsing errors:\n${errors.join('\n')}`)
             }
@@ -489,7 +493,11 @@ export class Command<
             for (const [name, flag] of entries) {
                 if (flags[name] !== undefined) {
                     if (isYabaiOption(flag)) {
-                        const validated = flag.validate(flags[name], { asFlags: true })
+                        const raw = flags[name]
+                        const validated = validateOption(flag as any, raw, ctx as any, {
+                            asFlags: true,
+                            args: { position: -1, value: typeof raw === 'string' ? raw : undefined },
+                        })
                         if (validated?.errors.length > 0) {
                             const errorMsg = validated.errors.map((e) => e.message).join(', ')
                             throw new ValidationError(`Invalid value for --${name}: ${errorMsg}`)
@@ -500,12 +508,14 @@ export class Command<
                     }
                 } else if (flag.meta?.default !== undefined) {
                     validatedFlags[name] = flag.meta.default
+                } else if (flag.meta?.required) {
+                    throw new ValidationError(`Missing required flag --${name}`)
                 }
             }
             // @ts-ignore
             ctx.query = rest.join(' ')
             // @ts-ignore
-            ctx.args = rest
+            ctx.args = [...rest]
 
             return { options: validatedFlags }
         }
@@ -614,7 +624,16 @@ export class Command<
             >
         }
     > {
+        if (this.meta.scope !== 'all' && cmd.meta.scope !== 'all' && this.meta.scope !== cmd.meta.scope) {
+            throw new Error('Cannot compose commands with incompatible scopes')
+        }
+        // Keep the receiving command’s routing identity and merge extension data.
+        const { name, pattern, prefix, scope, scopeHint, description, aliases, usage, permissions } = this.meta
         this.meta = mergeMeta(this.meta, cmd.meta)
+        Object.assign(this.meta, { name, pattern, prefix, scope: scope === 'all' ? cmd.meta.scope : scope, scopeHint, description, aliases, usage, permissions })
+        this._localPrefixCache = null
+        this._globalPrefixCache = null
+        this.invalidateDisplayCache()
         this.mergeSubcommands(cmd.subcommands)
         this.event = mergeHooks(this.event, cmd.event)
         this.markAllHooksDirty()
@@ -684,6 +703,10 @@ export class Command<
         }
     > {
         const result = typeof input === 'function' ? input(new Command() as SubCommand) : input
+        for (let current: AnyCommand | undefined = this; current; current = current.parent) {
+            if (current === result) throw new Error('Cannot mount a command onto itself or its descendant')
+        }
+        if (result.parent && result.parent !== this) throw new Error('Subcommand already has a parent')
         if (!result.handler?.length) throw new Error('Subcommand must have a handler')
         if (!result.meta.name) throw new Error('Subcommand must have a name')
 
@@ -734,22 +757,34 @@ export class Command<
         conn: WASocket,
         prefix: MaybeArray<string>,
     ): Promise<YabaiCommandMatchResult | void> {
+        if (!this.acceptsScope(message.kind)) return
+
         // Hears hooks can consume the message before command matching
         if (await this.processHearsHooks(message)) return
 
         const match = this.matchCommand(message, prefix)
         if (!match) return
 
-        const target = match.subcommand ?? this
+        const target: AnyCommand = match.subcommand ?? this
+        if (!target.acceptsScope(message.kind)) return
         const context = this.buildContext(yabai, message, match, conn)
         await this.runCommand(target, context as AnyYabaiContext)
 
         return match
     }
 
+    private acceptsScope(kind: AnyYabaiMessage['kind']): boolean {
+        for (let current: AnyCommand | undefined = this; current; current = current.parent) {
+            if (current.meta.scope !== 'all' && current.meta.scope !== kind) return false
+        }
+        return true
+    }
+
     public async runCommand(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
+        if (!target.acceptsScope(context.kind)) return
         try {
-            await this.runBeforeHooks(target, context)
+            parsedFlags.delete(context)
+            if (await this.runBeforeHooks(target, context)) return
             const results = await this.runHandlers(target, context)
             await this.runAfterHooks(target, context, results)
         } catch (err) {
@@ -763,7 +798,7 @@ export class Command<
         cmdMatch: YabaiCommandMatchResult,
         conn: WASocket,
     ): YabaiContext<Scope, Metadata, Singleton> {
-        const target = cmdMatch.subcommand ?? this
+        const target: AnyCommand = cmdMatch.subcommand ?? this
 
         return Object.assign(
             msg,
@@ -772,10 +807,12 @@ export class Command<
                 conn,
                 command: target,
                 yabai,
-                redirect: this.createRedirectFunction(yabai, msg, cmdMatch, conn),
-                store: this.store,
+                redirect: target.createRedirectFunction(yabai, msg.clone() as AnyYabaiMessage, cmdMatch, conn),
+                store: target.store,
+                options: {},
+                subcommands: target.getSubcommands(),
             },
-            this.singleton.decorator,
+            target.decorator,
         ) as unknown as YabaiContext<Scope, Metadata, Singleton>
     }
 
@@ -798,10 +835,11 @@ export class Command<
         const afterPrefix = text.slice(usedPrefix.length).trimStart()
         if (!afterPrefix) return null
 
-        const parts = afterPrefix.split(WHITESPACE_RE)
+        const parts = afterPrefix.trimEnd().split(WHITESPACE_RE)
         const commandCandidate = parts[0]
         if (!commandCandidate) return null
 
+        this.meta.pattern.lastIndex = 0
         const patternMatch = this.meta.pattern.exec(commandCandidate)
         if (!patternMatch) return null
 
@@ -810,6 +848,12 @@ export class Command<
 
         const commandPath = [commandCandidate, ...consumed].join(' ')
         const fullCommand = usedPrefix + commandPath
+        // Track the actual consumed text, including repeated whitespace.
+        let queryStart = 0
+        for (let i = 0; i <= consumed.length; i++) {
+            const token = /^\s*\S+/.exec(afterPrefix.slice(queryStart))
+            queryStart += token?.[0].length ?? 0
+        }
 
         return {
             used: {
@@ -824,7 +868,7 @@ export class Command<
             },
             match: patternMatch,
             args: parts,
-            query: text.slice(fullCommand.length).trimStart(),
+            query: afterPrefix.slice(queryStart).trimStart(),
             subcommand: targetCommand !== this ? targetCommand : undefined,
         }
     }
@@ -863,16 +907,14 @@ export class Command<
             return
         }
 
-        if (isResponse(result)) {
-            await ctx.reply(result)
-            return
-        }
-
         if (Array.isArray(result)) {
             for (const item of result) {
                 await this.maybeResponse(ctx, item)
             }
+            return
         }
+
+        if (isResponse(result)) await ctx.reply(result)
     }
 
     on<Event extends keyof HookStore>(
@@ -926,9 +968,9 @@ export class Command<
     }
 
 
-    private async runBeforeHooks(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
+    private async runBeforeHooks(target: AnyCommand, context: AnyYabaiContext): Promise<boolean> {
         const hooks = target.getHooks('beforeHandle')
-        if (!hooks) return
+        if (!hooks) return false
 
         for (const { fn, subType } of hooks) {
             const result = await fn(context)
@@ -936,7 +978,7 @@ export class Command<
             if (!subType) {
                 if (result) {
                     await target.maybeResponse(context, result)
-                    return
+                    return true
                 }
                 continue
             }
@@ -945,6 +987,7 @@ export class Command<
                 mergeHookResult(context, result, subType)
             }
         }
+        return false
     }
 
     private async runHandlers(target: AnyCommand, context: AnyYabaiContext): Promise<unknown[]> {
@@ -1010,6 +1053,7 @@ export class Command<
         conn: WASocket,
     ): YabaiContextRedirect {
         return async (targetCommand, modifications = {}) => {
+            if (!targetCommand.acceptsScope(msg.kind)) return
             const redirectMatch: YabaiCommandMatchResult = {
                 used: {
                     prefix: cmdMatch.used.prefix,

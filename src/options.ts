@@ -76,7 +76,7 @@ abstract class CompiledOption<T> {
 
   validate(value: unknown, opts?: OptionConfig): ValidOption<T> {
     if (!this._compiled) this._compiled = this.compile()
-    return this._compiled(value, opts)
+    return this._compiled(value == null && this.meta.default !== undefined ? this.meta.default : value, opts)
   }
 
   required(this: this): this & { required: true } {
@@ -569,10 +569,12 @@ export function validateOption(
 export function validateOption(...args: any[]): ValidOption<any> {
   const [option, value, ctx, options] = args as [Option<any>, any, any, OptionConfig?]
 
-  const isRequireContext = option instanceof UserOption || option instanceof BooleanOption
-
-  if (isRequireContext) {
-    return option.validate(ctx, options)
+  if (option instanceof UserOption) {
+    return args.length >= 4 ? option.validate(ctx, options) : option.validate(value, ctx)
+  }
+  if (option instanceof BooleanOption && args.length < 4) {
+    // The public three-argument overload accepts a value or context with args metadata.
+    return option.validate(ctx?.args ? ctx.args.value : value, ctx)
   }
   return option.validate(value, options)
 }

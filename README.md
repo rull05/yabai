@@ -104,3 +104,7 @@ npm run build
 ## Notes
 
 Yabai is designed as a thin, expressive layer over Baileys. It focuses on making bot development straightforward while still leaving room for custom integrations and advanced behavior.
+
+## Development and tests
+
+Run `npm test` to build and execute the regression suite. See [IMPROVEMENTS.md](IMPROVEMENTS.md) for behavior changes and verification details.
