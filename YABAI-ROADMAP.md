@@ -9,9 +9,9 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Latest repository tag | v1.17.5 — Native media and message operations |
-| Current development milestone | v1.17.6 — Standalone Baileys Adapter |
-| Next feature milestone | v1.18.0 Refinement |
+| Latest repository tag | v1.17.6 — Standalone Baileys Adapter |
+| Current development milestone | v1.18.0 — Refinement |
+| Next feature milestone | v2.0.0 — YabaiJS |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
@@ -477,7 +477,9 @@ This is a logical package proposal, not a requirement to publish every internal 
 
 **Goal:** stabilize performance, correctness, security and operational quality before freezing the v2 public API.
 
-**Baseline:** verified completed Transport series (target v1.17.3). **Branch:** `develop/1.18.0`.
+**Baseline:** tagged v1.17.6 Standalone Baileys Adapter. **Branch:** `develop/1.18.0`.
+
+**Checkpoint:** R-05 now includes independently bounded queue wait deadlines. Ingress backpressure and the remaining Refinement work are still open.
 
 ### 10.1 Work packages
 

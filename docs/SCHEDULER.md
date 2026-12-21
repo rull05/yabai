@@ -1,4 +1,4 @@
-# Scheduler (v1.14.0)
+# Scheduler
 
 Scheduler is an opt-in, in-process admission engine for matched command executions. It is independent of dynamic/compiled execution, and works with Prism, macros and application plugins. It does not schedule the transport, raw message events or standalone hears hooks. Context hydration and matching precede admission; this release is not an ingress rate limiter.
 
@@ -38,11 +38,19 @@ Macros support `concurrency` and `timeout` effects; expansion remains transactio
 
 Nested scheduled execution (including redirect) acquires separate slots. If capacity is unavailable it fails fast rather than waiting on an ancestor holding a slot. An available nested execution inherits its parent's cancellation, including when the target has no declared policy. Detached work is not a supported substitute for awaited nested execution; already-admitted detached children retain their own slots. This is not a cross-application deadlock prevention mechanism.
 
+## Queue deadlines (v1.18.0)
+
+Set `queueTimeout` in milliseconds on `app.scheduler({ limit, queueTimeout })` or on a command's `.concurrency({ limit, scope, queueTimeout })`. The shortest configured deadline across the app and all applicable policies wins. Values range from 1 to 2,147,483,647; omission keeps the previous behavior of waiting without a deadline.
+
+The timer starts only when a ticket joins the queue. An expired ticket frees queue capacity without starting the command, running hooks, sending a response, or charging rate quota. It does not affect active slots. Execution `.timeout()` still starts independently after admission. A monotonic check before admission prevents expired work from running even when the event loop delays the queue timer.
+
+During drain shutdown, queued work may still expire. Cancel shutdown drops remaining queued work as cancelled instead. `queueTimedOut` counts expiries separately from overload rejections and execution timeouts. The queue trace span is skipped with detail `queue-timeout`.
+
 ## Shutdown and observability
 
 `shutdown: 'drain'` (default) closes admission and drains already queued and active scheduled executions. `shutdown: 'cancel'` drops queued work, requests cancellation of active executions and waits for settlement/finalizers. Managed applications also drain their existing admitted message dispatches before transport disconnect and plugin teardown. Standalone applications only get scheduler draining for scheduled work. `run()` reopens an idle closed scheduler; lifecycle reentry from scheduled callbacks is rejected to prevent self-deadlock. Shutdown is cooperative and has no forced deadline.
 
-`app.getSchedulerStats()` returns immutable counters: active, queued, admitted, rejected, cancelled, timedOut, accepting. It is undefined until the scheduler is configured/used or the app stops. Counters are per app and cumulative; cancellation counts shutdown requests/dropped tickets, not all user errors. Trace adds a `queue` span for admission and waiting, marked skipped for rejected/cancelled queued requests. It contains no identity values. For full application bounds enable the application-wide scheduler; queue limits do not cap raw incoming messages or pre-admission metadata work.
+`app.getSchedulerStats()` returns immutable counters: active, queued, admitted, rejected, cancelled, timedOut, queueTimedOut, accepting. It is undefined until the scheduler is configured/used or the app stops. Counters are per app and cumulative; cancellation counts shutdown requests/dropped tickets, not all user errors. Trace adds a `queue` span for admission and waiting, marked skipped for rejected/cancelled queued requests. It contains no identity values. For full application bounds enable the application-wide scheduler; queue limits do not cap raw incoming messages or pre-admission metadata work.
 
 ## Verification and benchmark
 
@@ -52,4 +60,4 @@ Synthetic Node 22.16.0 sequential benchmark (alternating execution order, median
 
 ## Follow-up
 
-Queue waiting deadlines, priority scheduling, retry/idempotency policies, distributed rate-limit storage, atomic shared-state helpers and transport ingress backpressure are not implemented in v1.14.0. The previous release's dependency audit findings remain untriaged without an advisory-level audit report. Keep Trace and Prism performance profiling on the hardening roadmap; do not defer exploitable critical dependency vulnerabilities.
+Priority scheduling, retry/idempotency policies, distributed rate-limit storage, atomic shared-state helpers and transport ingress backpressure remain follow-up work. The previous release's dependency audit findings remain untriaged without an advisory-level audit report. Keep Trace and Prism performance profiling on the hardening roadmap; do not defer exploitable critical dependency vulnerabilities.

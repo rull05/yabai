@@ -146,3 +146,119 @@ test('invalid options and reserved signal cannot partially configure a policy or
     const extension=new Command().macro({broken:()=>({concurrency:policy(),timeout:0})}); assert.throws(()=>extension.configure({broken:true})); assert.deepEqual(extension.getAppliedMacroNames(),[])
     const f=fixture('dynamic'); assert.throws(()=>f.app.scheduler({maxQueue:-1}),RangeError)
 })
+
+for (const mode of ['dynamic', 'compiled']) {
+    test(`${mode}: expired queue entries spare hooks and quota and make space for a new ticket`, async () => {
+        const f = fixture(mode), entered = deferred(), release = deferred()
+        const seen = [], spans = []
+        f.app.scheduler({ limit: 1, maxQueue: 1, queueTimeout: 100 }).trace(s => s.on('queue', event => spans.push(event)))
+        f.app.register(new Command().name('wait').concurrency(policy({ queueTimeout: 10 }))
+            .rateLimit({ scope: 'global', limit: 2, duration: 60_000 })
+            .guard(ctx => { seen.push(ctx.text); return true })
+            .action(async ({ query }) => {
+                if (query === 'held') { entered.resolve(); await release.promise }
+                return query
+            }).onError(() => { seen.push('error') }).onFinally(() => { seen.push('finalized') }))
+        f.app.register(new Command().name('replace').action('replacement'))
+        const active = f.dispatch('!wait held')
+        await entered.promise
+        try {
+            await f.dispatch('!wait expires')
+            assert.equal(f.app.getSchedulerStats().queued, 0)
+            assert.equal(f.app.getSchedulerStats().active, 1)
+            assert.deepEqual(seen, ['!wait held'])
+            const replacement = f.dispatch('!replace')
+            release.resolve()
+            await Promise.all([active, replacement])
+            await f.dispatch('!wait remaining-quota')
+            assert.deepEqual(f.replies, ['held', 'replacement', 'remaining-quota'])
+            assert.deepEqual(seen, ['!wait held', 'finalized', '!wait remaining-quota', 'finalized'])
+            const stats = f.app.getSchedulerStats()
+            assert.equal(stats.queueTimedOut, 1)
+            assert.equal(stats.timedOut, 0)
+            assert.equal(stats.rejected, 0)
+            assert.equal(spans.filter(span => span.status === 'skipped' && span.detail === 'queue-timeout').length, 1)
+        } finally { release.resolve(); await active }
+    })
+}
+
+test('a monotonic queue deadline is enforced before admission even if the timer has not fired', async () => {
+    const f = fixture('dynamic'), entered = deferred(), release = deferred()
+    const ran = []
+    f.app.scheduler({ limit: 1, queueTimeout: 30 })
+        .register(new Command().name('hold').action(async () => { entered.resolve(); await release.promise }))
+        .register(new Command().name('next').action(() => { ran.push('next') }))
+    const active = f.dispatch('!hold')
+    await entered.promise
+    const queued = f.dispatch('!next')
+    // Poll only through microtasks so no timer can run before the queue is populated.
+    for (let attempt = 0; attempt < 100 && !f.app.getSchedulerStats().queued; attempt++) await Promise.resolve()
+    assert.equal(f.app.getSchedulerStats().queued, 1)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45)
+    release.resolve()
+    await Promise.all([active, queued])
+    assert.deepEqual(ran, [])
+    assert.equal(f.app.getSchedulerStats().queueTimedOut, 1)
+})
+
+test('drain honours queue deadlines while cancel removes waiting tickets and their timer', async () => {
+    for (const shutdown of ['drain', 'cancel']) {
+        const f = fixture('compiled'), entered = deferred(), release = deferred()
+        f.app.scheduler({ limit: 1, queueTimeout: shutdown === 'drain' ? 30 : 60_000, shutdown })
+            .register(new Command().name('hold').action(async () => { entered.resolve(); await release.promise }))
+            .register(new Command().name('next').action('should not run'))
+        const active = f.dispatch('!hold')
+        await entered.promise
+        const queued = f.dispatch('!next')
+        for (let attempt = 0; attempt < 100 && !f.app.getSchedulerStats().queued; attempt++) await Promise.resolve()
+        assert.equal(f.app.getSchedulerStats().queued, 1)
+        const stopping = f.app.stop()
+        try {
+            await queued
+            assert.equal(f.app.getSchedulerStats().queueTimedOut, shutdown === 'drain' ? 1 : 0)
+            assert.equal(f.app.getSchedulerStats().cancelled, shutdown === 'cancel' ? 2 : 0)
+            assert.equal(f.app.getSchedulerStats().active, 1)
+            assert.deepEqual(f.events, [])
+        } finally {
+            release.resolve()
+            await Promise.all([active, stopping])
+        }
+        assert.deepEqual(f.events, ['disconnect'])
+        assert.deepEqual(f.replies, [])
+    }
+})
+
+test('manifest preserves optional queue deadlines and configuration rejects invalid values atomically', async () => {
+    const f = fixture('compiled')
+    f.app.scheduler({ limit: 2, queueTimeout: 400 })
+        .register(new Command().name('one').concurrency(policy({ queueTimeout: 250 })).action('one'))
+    assert.throws(() => f.app.scheduler({ queueTimeout: 0 }), RangeError)
+    assert.throws(() => new Command().concurrency(policy({ queueTimeout: Infinity })), RangeError)
+    const manifest = await f.app.getManifest()
+    assert.equal(manifest.scheduler.queueTimeout, 400)
+    assert.equal(manifest.scheduler.limit, 2)
+    assert.equal(manifest.commands[0].policies.concurrency[0].queueTimeout, 250)
+})
+
+test('a later ticket with a shorter deadline expires without disturbing earlier FIFO work', async () => {
+    const f = fixture('compiled'), entered = deferred(), release = deferred()
+    f.app.scheduler({ limit: 1, queueTimeout: 1000 })
+        .register(new Command().name('hold').action(async () => { entered.resolve(); await release.promise }))
+        .register(new Command().name('long').action(({ query }) => query))
+        .register(new Command().name('short').concurrency(policy({ queueTimeout: 10 })).action('not admitted'))
+    const active = f.dispatch('!hold')
+    await entered.promise
+    const first = f.dispatch('!long first')
+    const second = f.dispatch('!long second')
+    const short = f.dispatch('!short')
+    try {
+        await short
+        assert.equal(f.app.getSchedulerStats().queueTimedOut, 1)
+        assert.equal(f.app.getSchedulerStats().queued, 2)
+    } finally {
+        release.resolve()
+        await Promise.all([active, first, second])
+    }
+    assert.deepEqual(f.replies, ['first', 'second'])
+    assert.equal(f.app.getSchedulerStats().queueTimedOut, 1)
+})
