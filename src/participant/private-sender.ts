@@ -1,4 +1,5 @@
-import { jidDecode, WAMessage } from 'baileys'
+import type { WAMessage } from 'baileys'
+import { jidDecode } from '../transport/protocol.js'
 
 import { IdEntry, YabaiSender } from '../types/index.js'
 import type { GroupSender } from './group-sender.js'

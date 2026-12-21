@@ -1,4 +1,4 @@
-import {
+import type {
   AnyMediaMessageContent,
   Contact,
   GroupMetadata,
@@ -9,7 +9,7 @@ import {
   WASocket,
 } from 'baileys'
 
-import {
+import type {
   Command,
   GroupChat,
   GroupSender,
@@ -17,9 +17,9 @@ import {
   YabaiMessage,
   PrivateChat,
   PrivateSender,
-} from '../index.js'
+} from '../core.js'
 import { Includes, MaybeArray, MaybePromise, Prettify } from './common.js'
-import { ILogger } from 'baileys/lib/Utils/logger.js'
+import type { ILogger } from 'baileys/lib/Utils/logger.js'
 
 export type WithProp<T, K extends string, V> = T & Record<K, V>
 

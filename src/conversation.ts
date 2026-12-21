@@ -1,5 +1,5 @@
 import { traceSpan } from './trace.js'
-import { notifyCollectorReady } from './baileys/batch.js'
+import { notifyCollectorReady } from './transport/batch.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WAMessage } from 'baileys'
 import { conversationSource, ownerKey } from './message/conversation-source.js'

@@ -1,4 +1,5 @@
-import { isJidGroup, jidNormalizedUser, type WAMessage } from 'baileys'
+import type { WAMessage } from 'baileys'
+import { isJidGroup, jidNormalizedUser } from '../transport/protocol.js'
 
 // Keep transport identity separate from the mutable message exposed to hooks.
 const edited = new WeakSet<object>()

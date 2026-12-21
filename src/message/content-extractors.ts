@@ -1,4 +1,5 @@
-import { getContentType, proto } from 'baileys'
+import type { proto } from 'baileys'
+import { getContentType } from '../transport/protocol.js'
 
 import { MessageObjectKeys } from '../types/index.js'
 import { ensureReturnString } from './utils.js'

@@ -1,4 +1,4 @@
-import { GroupMetadata } from 'baileys'
+import type { GroupMetadata } from 'baileys'
 
 import type { Yabai } from '../index.js'
 import { AnyYabaiGroupParticipant } from '../types/index.js'

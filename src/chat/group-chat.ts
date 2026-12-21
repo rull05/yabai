@@ -1,13 +1,7 @@
 import assert from 'node:assert'
 
-import {
-  GroupMetadata,
-  isJidGroup,
-  jidNormalizedUser,
-  ParticipantAction,
-  WAMessage,
-  WASocket,
-} from 'baileys'
+import type { GroupMetadata, ParticipantAction, WAMessage, WASocket } from 'baileys'
+import { isJidGroup, jidNormalizedUser } from '../transport/protocol.js'
 
 import type { Yabai } from '../index.js'
 import {
@@ -51,7 +45,7 @@ export class GroupChat implements YabaiChat<'group'> {
     const botId = jidNormalizedUser(conn.user?.lid)
     const bot = botId ? this.#index.byId.get(botId) : undefined
     assert(bot, 'Bot not found in group participants this should not be happen')
-    this.bot = new GroupSender(yabai, this, { id: bot.id, pn: bot.id }, message)
+    this.bot = new GroupSender(yabai, this, { id: bot.id, pn: yabai.transportInfo ? bot.pn : bot.id }, message)
   }
 
   

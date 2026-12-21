@@ -1,4 +1,5 @@
-import { jidNormalizedUser, proto, WAMessage, WASocket } from 'baileys'
+import type { proto, WAMessage, WASocket } from 'baileys'
+import { jidNormalizedUser } from '../transport/protocol.js'
 
 import { IdEntry, MessageObjectKeys, WithoutSenderKey } from '../types/index.js'
 

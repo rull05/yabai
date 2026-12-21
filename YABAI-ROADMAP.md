@@ -8,16 +8,16 @@
 | Repository | https://github.com/rull05/yabai |
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
-| Latest stable baseline supplied | v1.15.1 — Conversation correction; maintainer reports all tests passed |
-| Current development candidate | v1.16.0 — Manifest |
-| Next feature milestone | v1.17.0 — Transport |
+| Latest stable baseline supplied | v1.16.0 — Manifest |
+| Current development candidate | v1.17.0 — Transport boundary (partial extraction) |
+| Next feature milestone | Finish Transport gates, then v1.18.0 — Refinement |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
 
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
-**Checkout update (2026-12-21):** the maintainer supplied `yabai-v1.15.1-stable.zip` after reporting all tests passed. The earlier v1.15.0 tag remains unchanged; the stable archive includes persistent workflows, SQLite and the identity/hydration regression corrections. Manifest v1.16.0 adds declaration-only snapshots, recursive schema metadata, resolved plugin graph, generated help, CLI and four scaffold layouts. See [Manifest](docs/MANIFEST.md). Local isolated verification uses mocked external dependencies and real SQLite; full TypeScript 7, fresh starter installs, package packing and security audit remain local release gates. The initializer source is not published. Historical benchmarks and original work-package plans below remain for reference.
+**Checkout update (2026-12-21):** the maintainer supplied `yabai-v1.16.0-stable.zip`. The v1.17.0 candidate preserves Manifest, Conversation and the native adapter, adds `yabai/core` (portable normalized runtime), `yabai/transport` (neutral adapter contract), optional group capabilities, generation-safe lifecycle and group cache invalidation. All 237 runtime cases pass with recreated dependency mocks and real SQLite; the 12 portable cases can run with Baileys absent. Full installed-dependency TypeScript 7, package and scaffold smoke, live native transport and fresh audit remain local gates. This is an incremental Transport extraction, not the full neutral type/package refactor or real alternative adapters. See [Transport](docs/TRANSPORT.md). Historical benchmark results and the original work-package plans remain for reference.
 
 ## Contents
 
@@ -174,8 +174,8 @@ Synthetic Node v22.16.0, mocked transport dependencies: a 512-message burst with
 | 1.14.0 | Scheduler | Delivered | Bounded concurrency and cancellation |
 | 1.15.0 | Conversation | Tagged; correction delivered in 1.15.1 | Typed events, collectors and persistent workflows |
 | 1.15.1 | Conversation correction | Stable archive supplied (patch, not a new feature milestone) | Regression tests and release metadata |
-| 1.16.0 | Manifest | Candidate | Introspection, CLI, help, scaffolding |
-| 1.17.0 | Transport | Planned | Adapter-neutral core |
+| 1.16.0 | Manifest | Stable archive supplied | Introspection, CLI, help, scaffolding |
+| 1.17.0 | Transport | Partial candidate | Portable runtime, normalized contract, native compatibility; complete neutral types and alternative adapters remain open |
 | 1.18.0 | Refinement | Proposed | Security, performance, reliability hardening |
 | 2.0.0 | YabaiJS | Target | Stable application framework |
 
@@ -228,14 +228,13 @@ The following describes the established architecture, not a fresh verification o
 
 ## 6. Immediate release gates
 
-**Current gate: verify v1.16.0 before tagging or starting Transport.**
+**Current gate: verify v1.17.0 Transport boundary candidate against the supplied v1.16.0 archive.**
 
-- [ ] Apply the candidate patch against v1.15.1, preserving existing tags.
-- [ ] Run clean install, build, types, declarations and `npm test` with installed dependencies; expect 224 tests on a Node version providing `node:sqlite`.
-- [ ] Run `npm run benchmark:manifest` and `npm run test:scaffold` (all four fresh installs/builds/inspections).
-- [ ] Verify actual `npm pack --dry-run`, CLI binary, initializer package layout, and fresh dependency audits. Publication and name availability remain separate gates.
-- [ ] Commit, push, merge, tag v1.16.0 and export the stable source archive.
-- [ ] Keep deprecated `fluent-ffmpeg`, live transport validation and measured performance concerns tracked.
+- [ ] Apply the patch to the exact baseline (archive revision `cb3c6f2d8e17a5669b0759ddd0ad444c170665f8`).
+- [ ] Run clean install, build, types, declarations and `npm test` with real dependencies; expect 237 tests on a Node version providing `node:sqlite`.
+- [ ] Run `npm run benchmark:transport`, `npm run test:transport-package`, `npm run test:scaffold`, package dry-run and fresh audits.
+- [ ] Verify legacy native transport on a controlled test account; no live integration result is claimed.
+- [ ] Commit, push, merge, tag and export the boundary release only after local checks pass. Keep remaining Transport gates open; do not advertise complete transport independence.
 
 Current Scheduler boundaries that Conversation must respect: matched commands only; routing and hydration precede admission; no separate queue deadline; no forced cancellation; no automatic retries; no distributed quotas; no atomic state API; direct socket side effects are not reversible. Nested commands obtain separate slots and fail fast when capacity is unavailable. A waiting conversation must not depend on another scheduled command to receive its reply.
 
@@ -386,7 +385,9 @@ Example manifest shape (proposed):
 
 **Goal:** remove Baileys-specific dependencies and types from the core application framework without sacrificing typed context or security guarantees.
 
-**Baseline:** verified v1.16.0. **Branch:** `develop/1.17.0`.
+**Baseline:** supplied v1.16.0 stable archive. **Branch:** `develop/1.17.0`.
+
+**Candidate checkpoint:** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime achieved, neutral declaration graph incomplete; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-06, T-07 and T-09 remain open. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
 
 ### 9.1 Work packages
 
@@ -957,16 +958,16 @@ Maintain a stable compatibility policy after v2.0. New features should be additi
 
 ## 19. Immediate action checklist
 
-### Now — finalize Manifest
+### Now — verify Transport boundary
 
-- [ ] Verify v1.16.0 with installed dependencies, all 224 runtime tests, build, type and declaration checks.
-- [ ] Benchmark Manifest and run fresh starter install/build/inspect smoke tests; verify package binaries and audit.
-- [ ] Commit, push, merge, tag v1.16.0 and export stable source. Publish initializer only after verifying package name and permission.
+- [ ] Verify v1.17.0 with installed dependencies, all 237 runtime tests, build, type and declaration checks.
+- [ ] Benchmark Transport and run fresh portable package and starter install/build/inspect smoke tests; verify package binaries and audit.
+- [ ] Commit, push, merge, tag v1.17.0 and export stable source after the boundary release gates pass. Publish initializer only after verifying package name and permission.
 - [ ] Track interactive sending, durable workflow contention, transport-neutral identity and richer CLI diagnostics as follow-up work.
 
-### After Manifest
+### After the Transport boundary checkpoint
 
-- [ ] v1.17.0 Transport — adapter-neutral core and conformance.
+- [ ] Complete Transport: neutral public types, neutral media and response contract, real adapter conformance, independent installs; use a focused v1.17.x continuation if necessary.
 - [ ] v1.18.0 Refinement — proposed hardening milestone, with urgent security work handled earlier.
 - [ ] v2.0.0 YabaiJS — stable public API and verified application framework.
 
