@@ -1,4 +1,4 @@
-# Conversation (v1.15 development)
+# Conversation (v1.15.x)
 
 A conversation belongs to **one command execution in one app**, not to the whole group. Use a local variable for typed intermediate results, or `conversation.state` for a mutable, execution-local record.
 
@@ -47,3 +47,29 @@ const vote = await conversation.waitForReaction(pollMessageId, {
 Register the wait before asking the user to react; earlier reactions are not replayed. Only a non-empty reaction from the session owner to that target is eligible. Removing an emoji does not count. Baileys can report one reaction in both a message upsert and a reaction notification: the reaction's envelope ID prevents double counting within the normal deduplication window. The public reaction notification still fires for observers. Adapters without reaction ingress cannot complete a reaction wait; use a text alternative there.
 
 Rename any decorator or derived field named `conversation`; it is now reserved. The optional MongoDB adapter requires a patched 7.10.1-or-newer 7.x driver. Run `npm run benchmark:conversation` to exercise saturation and cleanup with synthetic group traffic.
+
+
+## Restart-resumable workflows
+
+Live `ask()` continuations are still ephemeral. For persistence, use explicit state transitions in separate command invocations; see [registration example](../examples/conversation/registration.mjs). A workflow does not hold a scheduler slot between messages.
+
+```ts
+import { SqliteConversationStore } from 'yabai'
+
+const store = await SqliteConversationStore.open('registration.db')
+app.useConversationStore(store, 'my-bot')
+// Register the application commands before run().
+// After awaited app.stop(), call store.close().
+```
+
+Within a command, `conversation.workflow('registration:v1')` binds the store to the original inbound chat, sender and message ID, not fields modified by handlers. `read()` returns a snapshot or null; `advance(snapshot?.revision ?? null, { step, data }, options)` atomically compares the expected revision and commits serializable JSON state. A null next state completes a workflow. Results are `applied`, `conflict` or `duplicate`; handle each explicitly. Optional `authorize` must return literal true before committing. External side effects and store writes are not a single transaction.
+
+Memory storage is the default; SQLite uses the real Node `node:sqlite` module (requires a Node version providing it). The caller owns the database connection. Both stores default to a capacity of 1,024 records including completion receipts; replay history retains the last 64 successful transition IDs per key until expiry. Default transition TTL is 15 minutes. Data is bounded to 64 KiB per state and must be plain JSON. SQLite uses synchronous transactions and can block the event loop; benchmark contention before deployment. Neither store provides unlimited replay protection or exactly-once external delivery. Protect database files and select an appropriate retention policy.
+
+### Identity rejection and Prism
+
+A basic action can validate captured workflow identity without hydrating group metadata. Invalid or missing ownership and missing message IDs are rejected before accessing storage. Declaring `.onError()` (or other full-context lifecycle features) requires full group context even when `.requires('basic')` is present. Failed group hydration occurs before the command error lifecycle: dispatch logs the failure, and the action and its error hook do not run. Do not weaken this behavior to accommodate malformed inbound messages. To test the basic workflow validation boundary, catch the expected error inside a basic action; separately test that failed full-context hydration cannot reach the store.
+
+### v1.15.1 correction
+
+The v1.15.0 tag is retained. The patch updates release metadata, aligns the registration test with the existing prompt, and tests identity rejection and hydration failure separately in both execution modes. No runtime authorization, storage or Prism behavior is changed. The supplied report had 210/212 passing tests with installed dependencies and zero known audit findings. The corrected candidate passed 215/215 tests with mocked external dependencies and real Node 22.16.0 SQLite. Full installed-dependency verification and a fresh audit remain release gates.

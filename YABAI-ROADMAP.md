@@ -8,16 +8,16 @@
 | Repository | https://github.com/rull05/yabai |
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
-| Latest supplied stable baseline | v1.13.0 — Trace |
-| Current development candidate | v1.14.0 — Scheduler |
-| Next feature milestone | v1.15.0 — Conversation |
+| Latest tagged baseline (maintainer-confirmed) | v1.15.0 — Conversation; current source archive reports 1.14.0 in package metadata |
+| Current development candidate | v1.15.1 — Conversation correction |
+| Next feature milestone | v1.16.0 — Manifest |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
 
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
-**Checkout update (2026-12-21):** this checkout contains the Scheduler merge tagged `v1.14.0` (d838bc5). Development has started on `develop/1.15.0`; the supplied evidence and checklist below are the original planning snapshot, not a fresh release report. See [the Conversation contract](docs/CONVERSATION.md) for the implemented in-memory flows, limits and migration notes. The development lockfile was updated after verifying all eight audit findings; a clean install reported zero known vulnerabilities. No live adapter or stable Conversation release is claimed. Targeted reaction answers are implemented and covered by synthetic adapter tests. Restart-resumable state machines and release packaging remain open.
+**Checkout update (2026-12-21):** the maintainer confirms that v1.15.0 is already tagged. The supplied current archive (`b57918de64338a63d58f2a6f5a1ca02103ae5402`) includes in-memory conversations, reaction collectors and persistent workflows with memory and SQLite storage; the package manifests still read 1.14.0. The latest Codespaces report passed build, type checks and declarations, with 210/212 runtime tests passing, both conversation and scheduler benchmarks completed, and both audits reporting zero known vulnerabilities. This v1.15.1 corrective candidate updates the version, fixes the prompt assertion and separates workflow identity tests from pre-action hydration failures. It passes 215/215 tests in an isolated Node 22.16.0 runtime with mocked external dependencies and real SQLite; full installed-dependency verification remains pending. Preserve the v1.15.0 tag. See [Conversation](docs/CONVERSATION.md). Historical benchmarks and original work-package plans below remain for reference.
 
 ## Contents
 
@@ -101,12 +101,13 @@ Yabai is not an HTTP framework, a replacement implementation of the WhatsApp pro
 
 ### 3.1 Release status
 
-- **v1.13.0:** latest supplied stable archive. The user-provided Codespaces report shows successful installation, build, type tests, declaration emission, 175/175 runtime tests and all ten benchmark suites on Node v24.22.2. The suite used installed dependencies; synthetic tests and benchmarks are not evidence of live WhatsApp connectivity.
-- **v1.14.0:** implemented candidate, not yet verified as stable in this conversation. Reported verification: 189/189 runtime tests with dependency mocks (14 new Scheduler tests), partial TypeScript checks matching the baseline, and verified patch/archive equivalence. Full TypeScript 7 build and installed-dependency verification are pending.
-- **v1.18.0:** proposed Refinement/hardening release, incorporated into the candidate roadmap. Its scope can be refined as the remaining milestones reveal real needs.
-- No live transport test results or advisory-level audit report have been supplied here.
+- **v1.13.0:** historical Trace verification: 175/175 tests and ten benchmark suites with installed dependencies, Node v24.22.2.
+- **v1.14.0:** Scheduler delivered; the subsequent Conversation report passes its regression tests and reproduces bounded admission (136 admitted, 376 rejected, peak eight).
+- **v1.15.0:** tagged according to the maintainer. Persistent workflows and SQLite are implemented. Latest installed-dependency run: 210/212 tests, zero reported audit findings, build/types/declarations passed.
+- **v1.15.1:** corrective candidate; 215/215 runtime tests with mocks and actual SQLite. Repeat full verification locally before tagging.
+- **v1.18.0:** proposed hardening release. No live transport integration test has been supplied.
 
-Milestone accounting: 15 of 21 milestones have been reached through the stable v1.13.0 baseline, and 16 of 21 have been implemented if the v1.14.0 candidate is included (76.2%). This is a count of release milestones, not a measure of remaining engineering effort or a delivery forecast.
+Milestone accounting: 17 of the original 21 feature milestones have core implementations; v1.15.1 is a corrective patch, not an additional feature milestone. Four feature milestones remain through v2.0.0.
 
 ### 3.2 Evidence from the v1.13.0 local verification
 
@@ -169,8 +170,9 @@ Synthetic Node v22.16.0, mocked transport dependencies: a 512-message burst with
 | 1.11.0 | Compiler | Delivered | Reusable specialized plans |
 | 1.12.0 | Prism | Delivered | Context inference and lazy hydration |
 | 1.13.0 | Trace | Stable archive supplied | Observability and profiling |
-| 1.14.0 | Scheduler | Candidate | Bounded concurrency and cancellation |
-| 1.15.0 | Conversation | Next | Typed events and isolated conversations |
+| 1.14.0 | Scheduler | Delivered | Bounded concurrency and cancellation |
+| 1.15.0 | Conversation | Tagged; correction pending | Typed events, collectors and persistent workflows |
+| 1.15.1 | Conversation correction | Candidate (patch, not a new feature milestone) | Regression tests and release metadata |
 | 1.16.0 | Manifest | Planned | Introspection, CLI, help, scaffolding |
 | 1.17.0 | Transport | Planned | Adapter-neutral core |
 | 1.18.0 | Refinement | Proposed | Security, performance, reliability hardening |
@@ -182,8 +184,8 @@ flowchart TD
     B --> C[Models and parser: 1.9.0–1.10.0]
     C --> D[Compiler and Prism: 1.11.0–1.12.0]
     D --> E[Trace: 1.13.0]
-    E --> F[Scheduler: 1.14.0 candidate]
-    F --> G[Conversation: 1.15.0]
+    E --> F[Scheduler: 1.14.0]
+    F --> G[Conversation: 1.15.x]
     G --> H[Manifest: 1.16.0]
     H --> I[Transport: 1.17.0]
     I --> J[Refinement: 1.18.0 proposed]
@@ -225,16 +227,14 @@ The following describes the established architecture, not a fresh verification o
 
 ## 6. Immediate release gates
 
-**Do not treat v1.14.0 as verified stable until these checks are satisfied.** The next feature release should start from its verified tagged archive.
+**Current gate: verify v1.15.1 before tagging or starting Manifest.**
 
-- [ ] Apply the candidate patch to `develop/1.14.0` based on v1.13.0, if not already applied.
-- [ ] Install actual dependencies and run the full build, type tests, declaration emission and runtime suite (189 tests expected for the unmodified candidate).
-- [ ] Run all 11 benchmark suites, including Scheduler, with the real installed dependency tree.
-- [ ] Verify Scheduler overload, timeout and shutdown behavior in an application-level integration test.
-- [ ] Obtain full `npm audit --json` and production-only audit output. Triage the critical and high findings before promoting a release; fix exploitable vulnerabilities immediately rather than waiting for Refinement.
-- [ ] Investigate `fluent-ffmpeg` deprecation and whether media processing belongs in a separate integration.
-- [ ] Record the Node version, dependency lockfile and results. Resolve regressions before tagging.
-- [ ] Commit, push, merge, tag v1.14.0 and export `yabai-v1.14.0-stable.zip`.
+- [ ] Apply the corrective patch on a branch from the exact supplied source revision (confirm the tag contents before using it as the baseline).
+- [ ] Run `npm ci --ignore-scripts`, `npm run build`, `npm run test:types`, `npm run test:declarations`, and `npm test` with real dependencies. Expect 215 passing tests on a Node version providing `node:sqlite`.
+- [ ] Run `npm run benchmark:conversation` and `npm run benchmark:scheduler`; record results and environment.
+- [ ] Repeat `npm audit` and `npm audit --omit=dev`. Previous report found zero vulnerabilities; do not infer a fresh audit from this patch.
+- [ ] Commit, push, merge, tag v1.15.1, and export the stable source archive. Never replace v1.15.0.
+- [ ] Track deprecated `fluent-ffmpeg`, live transport validation and measured performance concerns in subsequent work.
 
 Current Scheduler boundaries that Conversation must respect: matched commands only; routing and hydration precede admission; no separate queue deadline; no forced cancellation; no automatic retries; no distributed quotas; no atomic state API; direct socket side effects are not reversible. Nested commands obtain separate slots and fail fast when capacity is unavailable. A waiting conversation must not depend on another scheduled command to receive its reply.
 
@@ -244,7 +244,7 @@ Current Scheduler boundaries that Conversation must respect: matched commands on
 
 **Goal:** move beyond one-message commands to typed events and stateful, multi-message applications.
 
-**Baseline:** verified `v1.14.0`. **Branch:** `develop/1.15.0`.
+**Historical implementation baseline:** `v1.14.0`. **Original branch:** `develop/1.15.0`. Current corrective branch: `develop/1.15.1`. Core live and persistent workflow implementations are present; interactive sending remains deferred.
 
 ### 7.1 Work packages
 
@@ -320,7 +320,7 @@ app.on('group.leave', memberLeftHandler)
 
 **Goal:** make Yabai inspectable, discoverable and easy to adopt.
 
-**Baseline:** verified v1.15.0. **Branch:** `develop/1.16.0`.
+**Baseline:** verified v1.15.1. **Branch:** `develop/1.16.0`.
 
 ### 8.1 Work packages
 
@@ -742,7 +742,7 @@ The v1.14.0 candidate exposes these scripts in `package.json`:
 | `benchmark:trace` | Disabled, sampled and full instrumentation |
 | `benchmark:scheduler` | Admission overhead, queue bounds and burst concurrency |
 
-Planned additions: `benchmark:conversation`, transport conformance performance scenarios, mixed-workload application benchmark, heap/event-loop profiling and type-check performance benchmarks. Exact script names may change.
+`benchmark:conversation` now exists and covers live session saturation and cleanup. Planned additions: persistent workflow benchmarks, transport conformance performance scenarios, mixed-workload application benchmark, heap/event-loop profiling and type-check performance benchmarks. Exact script names may change.
 
 ### 14.3 Benchmark methodology
 
@@ -954,22 +954,12 @@ Maintain a stable compatibility policy after v2.0. New features should be additi
 
 ## 19. Immediate action checklist
 
-### Now — finish Scheduler
+### Now — finalize Conversation correction
 
-- [ ] Verify the v1.14.0 candidate with actual dependencies in the user's local/Codespaces environment.
-- [ ] Obtain full audit details and address release-blocking security findings.
-- [ ] Review real scheduler benchmark results and retain them as the next reference baseline.
-- [ ] Commit and push `develop/1.14.0`, merge, tag and export `yabai-v1.14.0-stable.zip` only after verification.
-
-### Next — design and implement Conversation
-
-- [ ] Create `develop/1.15.0` from verified v1.14.0.
-- [ ] Decide event envelope, collector matching/consumption contract, session key and expiration policy.
-- [ ] Implement collector/session lifecycle before high-level `ask()` convenience API.
-- [ ] Integrate independent reply delivery with Scheduler and Prism; test shutdown/timeout/authorization races first.
-- [ ] Add typed events, schema-inferred responses, examples, tests and benchmark.
-- [ ] Review persistence and interactive feature scope; explicitly record any deferral.
-- [ ] Package verified candidate ZIP and Git patch; repeat release workflow.
+- [ ] Verify v1.15.1 with installed dependencies, including all 215 runtime tests and real SQLite.
+- [ ] Rerun build, type and declaration tests, conversation and scheduler benchmarks, and both audits.
+- [ ] Preserve v1.15.0; commit, push, merge and tag v1.15.1, then export the stable archive.
+- [ ] Track interactive message sending, durable workflow contention benchmarks, and transport-neutral identity as follow-up work.
 
 ### After Conversation
 
@@ -983,6 +973,8 @@ Maintain a stable compatibility policy after v2.0. New features should be additi
 ## 20. Source of truth and roadmap maintenance
 
 ### 20.1 Baseline evidence used for this document
+
+- `yabai-v1.15.0-current.zip` and the maintainer-confirmed existing tag; Codespaces report with 212 tests (210 passing), clean audits and benchmark results. The v1.15.1 correction was tested with mocked transport dependencies and actual SQLite.
 
 - `yabai-v1.14.0-candidate.zip`: `docs/ROADMAP.md`, `docs/SCHEDULER.md`, `package.json`, and the documentation inventory inspected while preparing this plan.
 - `yabai-v1.13.0-stable.zip`: latest supplied stable baseline archive; its release status is based on the provided archive and development history, not a fresh remote tag lookup.

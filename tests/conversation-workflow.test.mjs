@@ -12,7 +12,7 @@ const logger = { info() {}, warn() {}, error() {}, debug() {}, trace() {}, child
 const owner = '42@s.whatsapp.net'
 const step = { step: 'confirm', data: { name: 'Ada' } }
 
-function fixture(disconnect = async () => {}) {
+function fixture(disconnect = async () => {}, overrides = {}) {
     const app = new Yabai({ auth: {}, baileys: () => ({ async connect() {}, disconnect }) })
         .useLogger(logger).usePrefix('!').prism()
     const replies = []
@@ -22,6 +22,7 @@ function fixture(disconnect = async () => {}) {
             replies.push(text)
             return { key: { remoteJid, fromMe: true, id: 'prompt' }, message: { conversation: text } }
         },
+        ...overrides,
     }
     const send = (text, id, key = {}) => app.handle({
         key: { remoteJid: owner, id, ...key }, message: { conversation: text },
@@ -57,7 +58,7 @@ test('registration resumes in a fresh app with a reopened database and a differe
             ['!register foo', 'invalid'], ['!register 23', 'age'], ['!register 23', 'age'], ['!register yes', 'finish'],
         ]), [
             'Send !register followed by an age from 1 to 120.',
-            'Send !register yes to confirm or !register cancel.',
+            'Send !register yes to confirm or !register cancel to stop.',
             'Send !register yes or !register cancel.',
             'Welcome, Ada!',
         ])
@@ -104,25 +105,66 @@ test('shared storage scopes revisions by app namespace, workflow, group and send
     assert.deepEqual(results, ['applied', 'applied', 'applied', 'applied', 'applied', 'conflict'])
 })
 
-test('workflows reject missing identity, malformed senders and missing IDs without consulting the store', async () => {
-    const { app, send } = fixture()
-    const errors = []
-    let calls = 0
-    const store = { async read() { calls++ }, async commit() { calls++ } }
-    assert.throws(() => app.useConversationStore(store, '   '), TypeError)
-    app.useConversationStore(store, 'app')
-    assert.throws(() => app.useConversationStore(store, 'other'), /already/)
-    app.register(new Command().name('flow').requires('basic').action(async ({ conversation }) => {
-        await conversation.workflow('one').read()
-    }).onError((_, error) => { errors.push(error.message) }))
-    for (const participant of [null, ':1@lid', '42:bad@s.whatsapp.net', '42_@lid']) {
-        await send('!flow', '1', { remoteJid: '123@g.us', participant })
-    }
-    await send('!flow', '', { remoteJid: '123@g.us', participant: owner })
-    await send('!flow', '1', { remoteJid: '123@g.us', participant: owner, fromMe: true })
-    assert.equal(errors.length, 6)
-    assert.equal(calls, 0)
-})
+for (const mode of ['dynamic', 'compiled']) {
+    test(`${mode}: workflows reject missing identity, malformed senders and missing IDs without consulting the store`, async () => {
+        let hydrationCalls = 0
+        const { app, send } = fixture(undefined, { async groupMetadata() { hydrationCalls++; throw new Error('unexpected hydration') } })
+        app.useExecutionMode(mode)
+        const errors = [], attempts = []
+        let calls = 0
+        const store = { async read() { calls++; return null }, async commit() { calls++; return 'applied' } }
+        assert.throws(() => app.useConversationStore(store, '   '), TypeError)
+        app.useConversationStore(store, 'app')
+        assert.throws(() => app.useConversationStore(store, 'other'), /already/)
+        const command = new Command().name('flow').requires('basic').action(async ({ conversation }) => {
+            attempts.push(true)
+            // Error hooks force full group hydration under Prism. Malformed senders
+            // cannot hydrate, so capture workflow errors inside this basic action.
+            try { await conversation.workflow('one').read() }
+            catch (error) { errors.push(error.message) }
+        })
+        assert.equal(command.getContextRequirements().requirement, 'basic')
+        app.register(command)
+        const invalid = [
+            ...[null, ':1@lid', '42:bad@s.whatsapp.net', '42_@lid'].map(participant => ['1', { participant }]),
+            ['', { participant: owner }],
+            ['1', { participant: owner, fromMe: true }],
+        ]
+        for (const [id, key] of invalid) {
+            const previous = attempts.length
+            await send('!flow', id, { remoteJid: '123@g.us', ...key })
+            assert.equal(attempts.length, previous + 1, 'workflow action must actually run')
+            assert.equal(errors.length, attempts.length)
+            assert.equal(errors.at(-1), 'Workflow requires a sender, chat and message ID')
+            assert.equal(calls, 0)
+        }
+        assert.equal(errors.length, 6)
+        assert.equal(hydrationCalls, 0)
+        // Positive control: the same action can read storage for a valid owner.
+        await send('!flow', 'valid', { remoteJid: '123@g.us', participant: owner })
+        assert.equal(attempts.length, 7)
+        assert.equal(errors.length, 6)
+        assert.equal(calls, 1)
+        assert.equal(hydrationCalls, 0)
+    })
+
+    test(`${mode}: full-context workflow fails closed when group hydration fails`, async () => {
+        let hydrationCalls = 0, actions = 0, errors = 0, calls = 0
+        const { app, send } = fixture(undefined, { async groupMetadata() { hydrationCalls++; throw new Error('metadata unavailable') } })
+        app.useExecutionMode(mode).useConversationStore({ async read() { calls++; return null }, async commit() { calls++; return 'applied' } }, 'app')
+        const command = new Command().name('flow').requires('basic').action(async ({ conversation }) => {
+            actions++
+            await conversation.workflow('one').read()
+        }).onError(() => { errors++ })
+        assert.equal(command.getContextRequirements().requirement, 'groupMetadata')
+        app.register(command)
+        await send('!flow', '1', { remoteJid: '123@g.us', participant: owner })
+        assert.equal(hydrationCalls, 1)
+        assert.equal(actions, 0)
+        assert.equal(errors, 0, 'hydration precedes the command error lifecycle')
+        assert.equal(calls, 0)
+    })
+}
 
 test('only one concurrent action can advance a revision; authorization denial and cancelled handles cannot write', async () => {
     const { app, send } = fixture()
