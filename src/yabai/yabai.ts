@@ -1,3 +1,4 @@
+import type { ConversationStore } from '../conversation-store.js'
 import { notifyCollectorReady } from '../baileys/batch.js'
 import { conversations } from '../conversation.js'
 import { ensureScheduler, getScheduler, type SchedulerOptions, type SchedulerStats } from '../scheduler.js'
@@ -76,6 +77,12 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
     this.baileys = config.baileys ? config.baileys(this) : buildAdapter(this)
+  }
+
+  /** Configure once before the first workflow. Use a stable, app-specific namespace. */
+  useConversationStore(store: ConversationStore, namespace: string): this {
+    conversations(this).configureStore(store, namespace)
+    return this
   }
 
   getConversationStats(): { sessions: number; waiters: number } {
@@ -268,16 +275,18 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     this.#application?.assertExternal()
     const scheduler = ensureScheduler(this)
     scheduler.assertExternal()
+    const registry = conversations(this)
+    registry.assertExternal()
     if (this.#schedulerStopping) return this.#schedulerStopping
     let resolve!: () => void, reject!: (error: unknown) => void
     const task = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
     this.#schedulerStopping = task.finally(() => { this.#schedulerStopping = undefined })
     try {
-      conversations(this).close()
+      registry.close()
       scheduler.close()
       const stopped = this.#application
         ? this.#application.stop(async () => { await scheduler.drain(); await this.baileys.disconnect(err) })
-        : scheduler.drain().then(() => traceSpan('transportDisconnect', () => this.baileys.disconnect(err)))
+        : Promise.all([scheduler.drain(), registry.drain()]).then(() => traceSpan('transportDisconnect', () => this.baileys.disconnect(err)))
       void stopped.then(resolve, reject)
     } catch (error) { reject(error) }
     await this.#schedulerStopping

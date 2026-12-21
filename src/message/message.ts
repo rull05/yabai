@@ -1,3 +1,4 @@
+import { captureSource, copySource } from './conversation-source.js'
 import { traceSpan, traceDetail } from '../trace.js'
 import { Transform } from 'node:stream'
 
@@ -105,6 +106,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   protected _yabai: Yabai<any, any>
 
   private constructor(yabai: Yabai<any, any>, webMessage: WAMessage, conn: WASocket, envelope?: Envelope, load?: MetadataLoader) {
+    captureSource(this, webMessage)
     this.webMessage = webMessage
     this._conn = conn
     this._yabai = yabai
@@ -167,6 +169,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       deferredGroups.set(cloned, deferred)
       Object.assign(cloned, overrides)
     } else Object.assign(cloned, this, overrides)
+    copySource(cloned, this)
     return cloned
   }
 

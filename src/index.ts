@@ -1,3 +1,7 @@
+export { MemoryConversationStore } from './conversation-store.js'
+export { SqliteConversationStore } from './conversation-sqlite.js'
+export type { ConversationValue, ConversationState, ConversationSnapshot, ConversationChange, ConversationResult, ConversationStore } from './conversation-store.js'
+export type { ConversationWorkflow, TransitionOptions } from './conversation-workflow.js'
 export type { Conversation, WaitOptions } from './conversation.js'
 export type { ConcurrencyScope, ConcurrencyOptions, SchedulerOptions, SchedulerStats } from './scheduler.js'
 export { TraceSubscriptions } from './trace.js'

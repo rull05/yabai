@@ -1,6 +1,11 @@
 import { traceSpan } from './trace.js'
 import { notifyCollectorReady } from './baileys/batch.js'
-import { isJidGroup, jidNormalizedUser, type WAMessage } from 'baileys'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { WAMessage } from 'baileys'
+import { conversationSource, ownerKey } from './message/conversation-source.js'
+import { checkCancellation } from './scheduler.js'
+import { MemoryConversationStore, type ConversationStore } from './conversation-store.js'
+import { bindWorkflow, checkWorkflowName, type ConversationWorkflow } from './conversation-workflow.js'
 import { readMessageEnvelope } from './message/message.js'
 import type { AnyYabaiContext } from './types/index.js'
 
@@ -14,38 +19,69 @@ export interface WaitOptions {
 }
 export interface Conversation {
     readonly state: Record<string, unknown>
+    workflow(name: string): ConversationWorkflow
     waitFor(options?: WaitOptions): Promise<string>
     waitForReaction(messageId: string, options?: WaitOptions): Promise<string>
     ask<T>(prompt: string, schema: { parseAsync(value: unknown): Promise<T> }, options?: WaitOptions): Promise<T>
     cancel(): void
 }
 
-function senderId(primary?: string | null, alternate?: string | null): string | undefined {
-    const ids = [primary, alternate]
-        .filter((id): id is string => !!id && /^[^@\s]+@(s\.whatsapp\.net|lid)$/.test(id))
-        .map(jidNormalizedUser)
-    return ids.find(id => id.endsWith('@s.whatsapp.net')) ?? ids[0]
-}
-// Protocol edits refer to a previous message, not a new answer from its author.
-const edited = new WeakSet<object>()
-export function markEdited(message: object): void { edited.add(message) }
-
-function ownerKey(message: WAMessage): string | undefined {
-    const key = message.key
-    if (edited.has(message) || !key?.remoteJid || key.fromMe) return
-    const group = isJidGroup(key.remoteJid)
-    if (!group && !senderId(key.remoteJid)) return
-    const sender = group ? senderId(key.participant ?? message.participant, key.participantAlt) : senderId(key.remoteJid, key.remoteJidAlt)
-    if (sender) return JSON.stringify([group ? key.remoteJid : sender, sender])
-}
-
 type Waiter = { reactionTarget?: string; offer(text: string): boolean; reject(error: unknown): void }
 type Session = { waiter?: Waiter; close(): void }
 
+type Execution = { parent?: Execution; tracked: boolean }
+
 export class ConversationRegistry {
+    private storage?: { store: ConversationStore; namespace: string }
+    private readonly standalone = new AsyncLocalStorage<Execution>()
+    private active = 0
+    private drained?: () => void
     readonly sessions = new Map<string, Session>()
     private readonly consumed = new Set<string>()
     closed = false
+
+    configureStore(store: ConversationStore, namespace: string): void {
+        checkWorkflowName(namespace)
+        if (typeof store?.read !== 'function' || typeof store.commit !== 'function') throw new TypeError('Invalid conversation store')
+        if (this.storage) throw new Error('Conversation store already configured or in use')
+        this.storage = { store, namespace }
+    }
+
+    getStorage() {
+        return this.storage ??= { store: new MemoryConversationStore(), namespace: 'local' }
+    }
+
+    // Managed dispatch and scheduled executions already have their own drain barriers.
+    async runStandalone(execute: () => Promise<void>): Promise<void> {
+        const execution = { parent: this.standalone.getStore(), tracked: false }
+        try {
+            await this.standalone.run(execution, execute)
+        } finally {
+            if (execution.tracked) {
+                execution.tracked = false
+                if (--this.active === 0) this.drained?.()
+            }
+        }
+    }
+
+    trackExecution(): void {
+        const execution = this.standalone.getStore()
+        if (execution && !execution.tracked && !this.closed) {
+            execution.tracked = true
+            this.active++
+        }
+    }
+
+    assertExternal(): void {
+        for (let execution = this.standalone.getStore(); execution; execution = execution.parent) {
+            if (execution.tracked) throw new Error('Cannot stop an application from its own conversation')
+        }
+    }
+
+    async drain(): Promise<void> {
+        if (this.active) await new Promise<void>(resolve => { this.drained = resolve })
+        this.drained = undefined
+    }
 
     deliver(message: WAMessage): boolean {
         if ((!this.sessions.size && !this.consumed.size) || !message.key.id) return false
@@ -83,7 +119,9 @@ export function conversations(app: object): ConversationRegistry {
 
 function create(ctx: AnyYabaiContext): Conversation {
     const registry = conversations(ctx.yabai)
-    const key = ownerKey(ctx.webMessage)
+    registry.trackExecution()
+    const source = conversationSource(ctx)
+    const key = source?.owner
     let cancelled = false
     const session: Session = {
         close() {
@@ -92,10 +130,15 @@ function create(ctx: AnyYabaiContext): Conversation {
             if (key && registry.sessions.get(key) === session) registry.sessions.delete(key)
         },
     }
+    function checkActive(): void {
+        checkCancellation(ctx)
+        if (registry.closed || cancelled) throw new Error('Conversation cancelled')
+    }
+
     async function collect<T>(decode: (text: string) => Promise<T>, options: WaitOptions, prompt?: string, reactionTarget?: string): Promise<T> {
         const signal = ctx.signal
-        signal.throwIfAborted()
-        if (!key || registry.closed || cancelled) throw new Error('Conversation unavailable')
+        checkActive()
+        if (!key) throw new Error('Conversation unavailable')
         const timeout = options.timeout ?? 60_000
         if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid conversation timeout')
         const current = registry.sessions.get(key)
@@ -106,32 +149,47 @@ function create(ctx: AnyYabaiContext): Conversation {
         const answer = new Promise<string>(resolve => { accept = resolve })
         const failure = new Promise<never>((_, fail) => { reject = fail })
         const abort = () => reject(signal.reason)
+        const deadline = performance.now() + timeout
+        function checkDeadline() {
+            checkActive()
+            if (performance.now() >= deadline) throw new Error('Conversation timed out')
+        }
         const timer = setTimeout(() => reject(new Error('Conversation timed out')), timeout)
         signal.addEventListener('abort', abort, { once: true })
         let claimed = false
-        session.waiter = { reactionTarget, reject, offer(text) {
-            if (claimed) return false
-            try {
-                if (options.filter && options.filter(text) !== true) return false
-            } catch (error) { claimed = true; reject(error); return true }
-            claimed = true
-            accept(text)
-            return true
-        } }
+        session.waiter = {
+            reactionTarget,
+            reject,
+            offer(text) {
+                if (claimed) return false
+                try {
+                    checkDeadline()
+                    if (options.filter && options.filter(text) !== true) return false
+                } catch (error) {
+                    claimed = true
+                    reject(error)
+                    return true
+                }
+                claimed = true
+                accept(text)
+                return true
+            },
+        }
         let inFlight: Promise<unknown> | undefined
         try {
             notifyCollectorReady(ctx.yabai)
             inFlight = prompt === undefined ? undefined : ctx.reply(prompt)
             const [, text] = await Promise.race([failure, Promise.all([inFlight, answer])])
+            checkDeadline()
             const decoding = decode(text)
             inFlight = decoding
             const value = await Promise.race([failure, decoding])
-            if (options.authorize) {
+            checkDeadline()
+            if (options.authorize !== undefined) {
                 inFlight = Promise.resolve(options.authorize())
                 if (await Promise.race([failure, inFlight]) !== true) throw new Error('Conversation transition denied')
             }
-            signal.throwIfAborted()
-            if (cancelled) throw new Error('Conversation cancelled')
+            checkDeadline()
             return value
         } finally {
             clearTimeout(timer)
@@ -143,6 +201,15 @@ function create(ctx: AnyYabaiContext): Conversation {
     }
     return Object.freeze<Conversation>({
         state: Object.create(null),
+        workflow(name) {
+            checkActive()
+            checkWorkflowName(name)
+            if (!key || typeof source?.messageId !== 'string' || !source.messageId.trim()) {
+                throw new Error('Workflow requires a sender, chat and message ID')
+            }
+            const { store, namespace } = registry.getStorage()
+            return bindWorkflow(store, JSON.stringify([namespace, key, name]), source.messageId, checkActive)
+        },
         waitFor: (options = {}) => traceSpan('conversation', () => collect(async text => text, options)),
         async waitForReaction(messageId, options = {}) {
             if (typeof messageId !== 'string' || !messageId.trim()) throw new TypeError('Expected a reaction target message ID')

@@ -1,4 +1,4 @@
-import { finishConversation } from '../conversation.js'
+import { conversations, finishConversation } from '../conversation.js'
 import { ensureScheduler, getScheduler, hasScheduledAncestor, createConcurrencyPolicy, validateTimeout, isCancelled, type ConcurrencyOptions, type ConcurrencyPolicy } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
 import type { WASocket } from 'baileys'
@@ -1234,6 +1234,8 @@ export class Command<
                 if ((typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) || !target.acceptsScope(context.kind)) { traceStatus('skipped'); return }
                 await this.executeAdmitted(target, context)
             })
+        } else if (context.yabai?.applicationPhase === 'standalone') {
+            await conversations(context.yabai).runStandalone(() => this.executeAdmitted(target, context))
         } else await this.executeAdmitted(target, context)
     }
 
