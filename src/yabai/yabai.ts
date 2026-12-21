@@ -1,3 +1,5 @@
+import { notifyCollectorReady } from '../baileys/batch.js'
+import { conversations } from '../conversation.js'
 import { ensureScheduler, getScheduler, type SchedulerOptions, type SchedulerStats } from '../scheduler.js'
 import { EventEmitter } from 'node:events'
 import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
@@ -74,6 +76,13 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
     this.baileys = config.baileys ? config.baileys(this) : buildAdapter(this)
+  }
+
+  getConversationStats(): { sessions: number; waiters: number } {
+    const { sessions } = conversations(this)
+    let waiters = 0
+    for (const session of sessions.values()) if (session.waiter) waiters++
+    return { sessions: sessions.size, waiters }
   }
 
   get commands(): Map<string, CommandEntry> {
@@ -244,6 +253,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     const scheduler = getScheduler(this)
     scheduler?.assertExternal()
     scheduler?.reopen()
+    conversations(this).closed = false
     if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.baileys.connect(cb)); return }
     await this.#application.run(commands => this.publish(commands), {
       connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
@@ -263,6 +273,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     const task = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
     this.#schedulerStopping = task.finally(() => { this.#schedulerStopping = undefined })
     try {
+      conversations(this).close()
       scheduler.close()
       const stopped = this.#application
         ? this.#application.stop(async () => { await scheduler.drain(); await this.baileys.disconnect(err) })
@@ -340,6 +351,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
         return this
       }
 
+      if (conversations(this).deliver(message)) return this
       const group = isJidGroup(message.key.remoteJid)
       const deferred = group && this.#contextMode === 'prism' && this.listenerCount('message') === 0 && this.emit === Yabai.prototype.emit
       traceDetail(deferred ? 'prism' : 'eager')
@@ -367,6 +379,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
       }
 
       if (!candidates.length) { traceDetail('unmatched'); traceStatus('skipped'); return this }
+      if (conversations(this).sessions.size) notifyCollectorReady(this)
       await Promise.allSettled(
         candidates.map(async (cmd) => {
           try {

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import type { ExecutionStage } from './command/control.js'
 
-export type TraceStage = ExecutionStage | 'queue' | 'message' | 'routing' | 'candidate' | 'match' | 'hears' | 'command' | 'context' | 'metadata' | 'compiler' | 'response' | 'send' | 'error' | 'finalize' | 'prepareApplication' | 'startApplication' | 'stopApplication' | 'pluginResolve' | 'pluginStart' | 'pluginStop' | 'transportConnect' | 'transportDisconnect'
+export type TraceStage = ExecutionStage | 'conversation' | 'queue' | 'message' | 'routing' | 'candidate' | 'match' | 'hears' | 'command' | 'context' | 'metadata' | 'compiler' | 'response' | 'send' | 'error' | 'finalize' | 'prepareApplication' | 'startApplication' | 'stopApplication' | 'pluginResolve' | 'pluginStart' | 'pluginStop' | 'transportConnect' | 'transportDisconnect'
 export type TraceStatus = 'ok' | 'error' | 'stopped' | 'skipped'
 export type TraceDetail = 'hit' | 'miss' | 'shared' | 'cooldown' | 'fetch' | 'basic' | 'full' | 'eager' | 'prism' | 'dynamic' | 'compiled' | 'unmatched' | 'ignored'
 export type TraceEvent = Readonly<{
@@ -24,7 +24,7 @@ export type TraceOptions = { sampleRate?: number; maxSpans?: number; maxPendingO
 export type TraceStats = Readonly<{ roots: number; sampled: number; emitted: number; droppedSpans: number; droppedObservers: number; observerErrors: number; pendingObservers: number; commands: number; commandErrors: number; compilerHits: number; compilerMisses: number; metadataFetches: number; metadataHits: number; metadataShared: number; metadataFailures: number }>
 
 const MAX_SUBSCRIPTIONS = 64
-const stages = new Set<TraceStage>(['queue','message','routing','candidate','match','hears','command','context','metadata','compiler','response','send','error','finalize','prepareApplication','startApplication','stopApplication','pluginResolve','pluginStart','pluginStop','transportConnect','transportDisconnect','guard','prepare','derive','validation','resolve','authorize','rateLimit','beforeAction','action','afterAction'])
+const stages = new Set<TraceStage>(['conversation','queue','message','routing','candidate','match','hears','command','context','metadata','compiler','response','send','error','finalize','prepareApplication','startApplication','stopApplication','pluginResolve','pluginStart','pluginStop','transportConnect','transportDisconnect','guard','prepare','derive','validation','resolve','authorize','rateLimit','beforeAction','action','afterAction'])
 type Subscription = Readonly<{ stage?: TraceStage; observer: TraceObserver }>
 export class TraceSubscriptions {
     #subscriptions: Subscription[] = []

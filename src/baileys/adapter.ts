@@ -1,3 +1,5 @@
+import { conversations, markEdited } from '../conversation.js'
+import { watchBatch } from './batch.js'
 import { EventEmitter } from 'node:events'
 import type { Boom } from '@hapi/boom'
 import makeWASocket, { BinaryNode, DisconnectReason, isJidGroup, proto, WASocket } from 'baileys'
@@ -136,26 +138,48 @@ export const buildAdapter = (
         })
         conn.ev.on('messages.upsert', async event => {
           if (!active() || event.type !== 'notify') return
-          for (const msg of event.messages) {
-            if (!active()) break
-            if (!msg.message) continue
-            try {
-              const protocol = msg.message.protocolMessage
-              if (protocol) {
-                if (protocol.type === ProtocolType.MESSAGE_EDIT && protocol.editedMessage) {
-                  await instance.handle(proto.WebMessageInfo.fromObject({
-                    ...msg,
-                    key: protocol.key ?? msg.key,
-                    message: protocol.editedMessage,
-                  }), conn)
-                }
-                continue
-              }
-              await instance.handle(msg, conn)
-            } catch (err) {
-              report('messages.upsert', err)
+          const registry = conversations(instance)
+          const consumed = new Set<number>()
+          let index = 0
+          const scan = () => {
+            if (!active()) return
+            for (let i = index + 1; i < event.messages.length; i++) {
+              const msg = event.messages[i]!
+              if (consumed.has(i) || !msg.message || msg.message.protocolMessage) continue
+              try {
+                if (registry.deliver(msg)) consumed.add(i)
+              } catch (err) { report('messages.upsert', err) }
             }
           }
+          const unwatch = event.messages.length > 1 ? watchBatch(instance, scan) : undefined
+          try {
+            for (; index < event.messages.length && active(); index++) {
+              const msg = event.messages[index]!
+              if (!msg.message || consumed.has(index)) continue
+              try {
+                const protocol = msg.message.protocolMessage
+                if (protocol && !(protocol.type === ProtocolType.MESSAGE_EDIT && protocol.editedMessage)) continue
+                const incoming = protocol ? proto.WebMessageInfo.fromObject({
+                  ...msg, key: protocol.key ?? msg.key, message: protocol.editedMessage,
+                }) : msg
+                if (protocol) markEdited(incoming)
+                await instance.handle(incoming, conn)
+              } catch (err) { report('messages.upsert', err) }
+            }
+          } finally { unwatch?.() }
+        })
+        conn.ev.on('messages.reaction', entries => {
+          if (!active()) return
+          for (const { key, reaction } of entries) {
+            if (!key.remoteJid || !key.id) continue
+            instance.emit('reaction', { chatId: key.remoteJid, messageId: key.id, text: reaction.text ?? '' })
+          }
+        })
+        conn.ev.on('group-participants.update', update => {
+          if (!active() || (update.action !== 'add' && update.action !== 'remove')) return
+          instance.emit(update.action === 'add' ? 'group.join' : 'group.leave', {
+            chatId: update.id, participantIds: update.participants.map(participant => participant.id),
+          })
         })
         conn.ev.on('groups.update', async events => {
           for (const event of events) {

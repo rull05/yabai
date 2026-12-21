@@ -48,3 +48,38 @@ test('logout clears auth and does not reconnect', async () => {
   assert.equal(removed, 1)
   assert.equal(adapter.connection, null)
 })
+
+test('same-batch collector can bypass intervening commands without starting them early', async () => {
+  const { Yabai, Command } = await import('../dist/index.js')
+  let socket
+  const app = new Yabai({ auth: { state: { creds: {}, keys: {} } }, baileys: inst =>
+    buildAdapter(inst, () => socket = { ev: new EventEmitter(), ws: new EventEmitter(), logger, end() {} })
+  }).usePrefix('!').useContextMode('prism').scheduler({ limit: 1 })
+  const seen = []
+  app.register(new Command().name('ask').requires('basic').action(async ({ conversation }) => {
+    seen.push(await conversation.waitFor({ filter: text => text === 'yes', timeout: 500 }))
+  })).register(new Command().name('next').requires('basic').action(() => { seen.push('next') }))
+  await app.run()
+  const messages = ['!ask', '!next', 'yes'].map((text, i) => ({
+    key: { remoteJid: '123@g.us', participant: '42@s.whatsapp.net', id: String(i) },
+    message: { conversation: text },
+  }))
+  await socket.ev.listeners('messages.upsert')[0]({ type: 'notify', messages })
+  assert.deepEqual(seen, ['yes', 'next'])
+  await app.stop()
+})
+
+test('adapter emits normalized membership and reaction events only on the active socket', async () => {
+  const { adapter, inst, sockets } = fixture()
+  const seen = []
+  for (const event of ['reaction', 'group.join', 'group.leave']) inst.on(event, value => seen.push(value))
+  await adapter.connect()
+  const ev = sockets[0].ev
+  const update = { id: 'group', participants: [{ id: 'member' }] }
+  ev.emit('group-participants.update', { ...update, action: 'add' })
+  ev.emit('group-participants.update', { ...update, action: 'promote' })
+  ev.emit('messages.reaction', [{ key: { remoteJid: 'group', id: 'target' }, reaction: { text: '👍' } }])
+  await adapter.disconnect()
+  ev.emit('group-participants.update', { ...update, action: 'remove' })
+  assert.deepEqual(seen, [{ chatId: 'group', participantIds: ['member'] }, { chatId: 'group', messageId: 'target', text: '👍' }])
+})

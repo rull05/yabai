@@ -1,3 +1,4 @@
+import { finishConversation } from '../conversation.js'
 import { ensureScheduler, getScheduler, hasScheduledAncestor, createConcurrencyPolicy, validateTimeout, isCancelled, type ConcurrencyOptions, type ConcurrencyPolicy } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
 import type { WASocket } from 'baileys'
@@ -1206,8 +1207,12 @@ export class Command<
         if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) return
         if (!target.acceptsScope(context.kind)) return
         if (!target.handler.length && target.subcommands.size) return
-        if (hasActiveTrace()) return traceSpan('command', () => this.executeTarget(target, context), target.meta.name)
-        return this.executeTarget(target, context)
+        try {
+            if (hasActiveTrace()) await traceSpan('command', () => this.executeTarget(target, context), target.meta.name)
+            else await this.executeTarget(target, context)
+        } finally {
+            finishConversation(context)
+        }
     }
 
     private async executeTarget(target: AnyCommand, context: AnyYabaiContext): Promise<void> {

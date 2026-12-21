@@ -277,3 +277,5 @@ app.scheduler({ limit: 32, maxQueue: 256, shutdown: 'drain' })
 ```
 
 Opt into bounded matched-command execution, per-policy FIFO admission, cooperative deadlines and graceful shutdown. See [Scheduler](docs/SCHEDULER.md) for policy inheritance, cancellation, overload behavior and limitations.
+
+For multi-message registration and confirmation flows in the development version, see [Conversation](docs/CONVERSATION.md).
