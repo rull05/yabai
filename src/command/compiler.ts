@@ -1,3 +1,4 @@
+import { checkCancellation, cancellationReason } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus } from '../trace.js'
 import type { AnyCommand, AnyYabaiContext, HookStore } from '../types/index.js'
 import { checkGuard, normalizeError, runBeforeHook, traceControlSpan, type ExecutionAccess } from './executor.js'
@@ -35,7 +36,9 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     if (earlyGuards.length) add('guard', async ({ context }) => {
         const policyContext = Object.freeze({ kind: context.kind, sender: context.sender, chat: context.chat, key: context.key, text: context.text }) as PolicyContext
         for (const guard of earlyGuards) {
+            checkCancellation(context)
             const result = await checkGuard(guard, policyContext)
+            checkCancellation(context)
             if (result) return result
         }
     })
@@ -46,7 +49,9 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     }
     if (resolvedGuards.length) add('authorize', async ({ context }) => {
         for (const guard of resolvedGuards) {
+            checkCancellation(context)
             const result = await checkGuard(guard, context)
+            checkCancellation(context)
             if (result) return result
         }
     })
@@ -58,7 +63,9 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     if (handlers.length === 1) {
         const handler = handlers[0]
         add('action', async ({ context, results }) => {
+            checkCancellation(context)
             const result = await handler(context)
+            checkCancellation(context)
             if (isExecutionControl(result)) return result
             await respond(context, result)
             results.push(result)
@@ -66,7 +73,9 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     } else add('action', async ({ context, results }) => {
         if (!handlers.length) context.conn?.logger?.warn({ command: target.meta.name || '(unnamed)' }, 'command matched but has no handler')
         for (const handler of handlers) {
+            checkCancellation(context)
             const result = await handler(context)
+            checkCancellation(context)
             if (isExecutionControl(result)) return result
             await respond(context, result)
             results.push(result)
@@ -75,7 +84,9 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
     if (after.length) add('afterAction', async ({ context, results }) => {
         const ctxWithResult = Object.assign(context, { result: results })
         for (const fn of after) {
+            checkCancellation(context)
             const result = await fn(ctxWithResult)
+            checkCancellation(context)
             if (isExecutionControl(result)) return result
             await respond(context, result)
         }
@@ -87,8 +98,10 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
         try {
             resetValidation(context, true)
             for (const step of steps) {
+                checkCancellation(context)
                 const pending = step(frame)
                 const control = pending instanceof Promise ? await pending : pending
+                checkCancellation(context)
                 if (control) {
                     if (control.kind === 'stop' && control.response !== undefined) await respond(context, control.response)
                     outcome = Object.freeze({ kind: control.kind === 'stop' ? 'stopped' : 'skipped', stage: frame.stage })
@@ -98,7 +111,7 @@ export function compileExecution(target: AnyCommand, access: ExecutionAccess, re
             }
             outcome = Object.freeze({ kind: 'completed', results: Object.freeze([...frame.results]) })
         } catch (err) {
-            const error = normalizeError(err)
+            const error = normalizeError(cancellationReason(context, err))
             outcome = Object.freeze({ kind: 'failed', stage: frame.stage, error })
             traceStatus('error')
             await traceSpan('error', async () => {

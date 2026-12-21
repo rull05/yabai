@@ -39,7 +39,8 @@ export class ApplicationEngine {
     #inflight = 0
     #drained?: () => void
 
-    private assertExternal(): void {
+    /** @internal */
+    assertExternal(): void {
         if (this.#internal.getStore()?.active) throw new PluginError('PLUGIN_STATE', 'Application lifecycle methods cannot be awaited inside their own lifecycle or dispatch callbacks')
     }
     private async inside<T>(kind: 'lifecycle' | 'dispatch', fn: () => Promise<T>): Promise<T> {

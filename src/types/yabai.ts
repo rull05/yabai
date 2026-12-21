@@ -166,6 +166,7 @@ type ContextBase<K extends YabaiCommandScope, M extends CommandMetadata<K>, S ex
     conn: YabaiWASocket
     command: Command<K, M, S, any, any, any>
     yabai: Yabai
+    readonly signal: AbortSignal
     redirect: YabaiContextRedirect
     store: S['store']
     subcommands: Readonly<S['subcommands']>
@@ -194,7 +195,7 @@ export type YabaiErrorContext<K extends YabaiCommandScope = 'all', M extends Com
 
 /** Names reserved by the message API, execution engine and Object prototype. */
 export type ReservedContextKey = keyof AnyYabaiMessage | keyof YabaiCommandMatchResult |
-  'conn' | 'command' | 'yabai' | 'redirect' | 'store' | 'options' | 'subcommands' | 'result' |
+  'conn' | 'command' | 'yabai' | 'signal' | 'redirect' | 'store' | 'options' | 'subcommands' | 'result' |
   '_conn' | '_yabai' | 'constructor' | 'prototype' | '__proto__' | keyof Object
 type KeysOfUnion<T> = T extends unknown ? keyof T : never
 export type ContextKeys<S extends SingletonBase> = KeysOfUnion<S['decorator']> | KeysOfUnion<S['derive']> | KeysOfUnion<S['resolve']>

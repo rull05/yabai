@@ -1,3 +1,4 @@
+import { isCancelled } from '../scheduler.js'
 import { AnyMessageContent } from 'baileys'
 import axios from 'axios'
 import { fileTypeFromBuffer } from 'file-type'
@@ -109,7 +110,9 @@ export async function sendCommandResponse(
     result: unknown,
     respond: (ctx: YabaiContext<any, any, any>, result: unknown) => Promise<void> = sendCommandResponse,
 ): Promise<void> {
+    if (isCancelled(ctx)) return
     if (isPromise(result)) result = await result
+    if (isCancelled(ctx)) return
 
     if (typeof result === 'string') {
         await ctx.reply({ text: result })
