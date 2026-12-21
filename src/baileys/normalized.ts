@@ -1,11 +1,14 @@
 import type { Boom } from '@hapi/boom'
+import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
-import makeWASocket, { DisconnectReason, getContentType, jidNormalizedUser, normalizeMessageContent, type WAMessage, type WAMessageKey, type WASocket } from 'baileys'
+import makeWASocket, { DisconnectReason, downloadMediaMessage, getContentType, proto, type AnyMessageContent, jidNormalizedUser, normalizeMessageContent, type WAMessage, type WAMessageKey, type WASocket } from 'baileys'
 import NodeCache from '@cacheable/node-cache'
 import pino from 'pino'
+import { mediaContent, nativeMedia } from './normalized-media.js'
 import { buildAdapter, type Instance, type NativeAuthState } from './adapter.js'
 import type { GroupMetadata } from '../transport/types.js'
-import type { TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from '../transport/contract.js'
+import { TransportUnsupportedError } from '../transport/contract.js'
+import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from '../transport/contract.js'
 
 export interface BaileysTransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
@@ -69,7 +72,8 @@ function normalizeText(raw: WAMessage, bot: TransportIdentity): TransportMessage
 }
 
 /** Opt-in Baileys transport using the same contract as external adapters. */
-export function createBaileysTransport(options: BaileysTransportOptions, createSocket: typeof makeWASocket = makeWASocket): TransportAdapter {
+export function createBaileysTransport(options: BaileysTransportOptions, createSocket: typeof makeWASocket = makeWASocket,
+    download: typeof downloadMediaMessage = downloadMediaMessage): TransportAdapter {
     const bot = Object.freeze({ ...options.identity })
     if (!user.test(bot.id) || (bot.phone !== undefined &&
         (!/^\d+@s\.whatsapp\.net$/.test(bot.phone) || (!bot.id.endsWith('@lid') && bot.id !== bot.phone)))) {
@@ -90,11 +94,17 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
     let latest: WASocket | undefined
     let ready: WASocket | undefined
     let rejectStartup: ((error: Error) => void) | undefined
-    const quoted = new Map<string, WAMessage>()
-    const quoteKey = (chatId: string, id: string) => JSON.stringify([chatId, id])
-    function remember(chatId: string, id: string, message: WAMessage): void {
-        quoted.set(quoteKey(chatId, id), message)
-        if (quoted.size > 1024) quoted.delete(quoted.keys().next().value!)
+    const messages = new Map<string, { raw: WAMessage; mediaId?: string }>()
+    let mediaSequence = 0
+    const messageKey = (chatId: string, id: string) => JSON.stringify([chatId, id])
+    function remember(chatId: string, id: string, raw: WAMessage, hasMedia = false): string | undefined {
+        const key = messageKey(chatId, id)
+        // Repeated upserts for the same message keep a valid reference. Eviction or
+        // reconnect invalidates it, even if the backend later reuses the message ID.
+        const mediaId = hasMedia ? messages.get(key)?.mediaId ?? `media-${++mediaSequence}` : undefined
+        messages.set(key, { raw, mediaId })
+        if (messages.size > 1024) messages.delete(messages.keys().next().value!)
+        return mediaId
     }
 
     const connection = buildAdapter(instance, createSocket, (socket, active) => {
@@ -112,14 +122,22 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
             const receiver = connected()
             if (!receiver || event.type !== 'notify') return
             try {
-                const messages = []
+                const batch: TransportMessage[] = []
                 for (const raw of event.messages) {
+                    const attachment = nativeMedia(raw)
+                    if (attachment) {
+                        const source = sender(raw.key, bot)
+                        if (!source) continue
+                        const mediaId = remember(source.chatId, source.id, raw, true)!
+                        batch.push({ ...source, text: attachment.text, media: { ...attachment.media, id: mediaId } })
+                        continue
+                    }
                     const message = normalizeText(raw, bot)
                     if (!message) continue
                     remember(message.chatId, message.id, raw)
-                    messages.push(message)
+                    batch.push(message)
                 }
-                if (messages.length) await receiver.receiveBatch(messages)
+                if (batch.length) await receiver.receiveBatch(batch)
             } catch (err) { logger.error({ err }, 'Normalized Baileys message delivery failed') }
         })
         socket.ev.on('messages.reaction', entries => {
@@ -149,6 +167,28 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
         return ready
     }
 
+    async function send(request: TransportDelivery, content: AnyMessageContent, hasMedia = false) {
+        const current = socket()
+        const original = request.quoteId === undefined ? undefined : messages.get(messageKey(request.chatId, request.quoteId))?.raw
+        if (request.quoteId !== undefined && !original) throw new Error('Baileys quote is no longer available')
+        const sent = await current.sendMessage(request.chatId, content, original ? { quoted: original } : undefined)
+        if (socket() !== current) throw new Error('Baileys connection changed during send')
+        if (!sent?.key.id) throw new Error('Baileys did not return a message ID')
+        const mediaId = remember(request.chatId, sent.key.id, sent, hasMedia && !!nativeMedia(sent))
+        return { id: sent.key.id, ...(mediaId ? { mediaId } : {}) }
+    }
+
+    function resolveTarget(target: TransportMessageTarget): WAMessage {
+        const raw = messages.get(messageKey(target.chatId, target.messageId))?.raw
+        if (!raw) throw new Error('Baileys target message is no longer available')
+        const source = sender(raw.key, bot)
+        if (!source || source.chatId !== target.chatId || source.fromMe !== target.fromMe || (group.test(target.chatId) &&
+            (!target.participantId || (target.participantId !== source.sender.id && target.participantId !== source.sender.phone)))) {
+            throw new Error('Baileys target no longer matches the requested sender')
+        }
+        return raw
+    }
+
     return {
         name: 'baileys',
         identity: bot,
@@ -171,7 +211,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
                         }
                         if (ingress !== receiver) return
                         if (ready === candidate) return
-                        quoted.clear()
+                        messages.clear()
                         ready = candidate
                         receiver.invalidateGroups?.()
                         resolve()
@@ -188,21 +228,47 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
             ingress = undefined
             latest = undefined
             ready = undefined
-            quoted.clear()
+            messages.clear()
             await connection.disconnect(error)
         },
-        async sendText(request) {
+        sendText(request) {
+            return send(request, { text: request.text, ...(request.mentions?.length ? { mentions: [...request.mentions] } : {}) })
+        },
+        sendMedia(request) {
+            return send(request, mediaContent(request), true)
+        },
+        async downloadMedia(request) {
             const current = socket()
-            const original = request.quoteId === undefined ? undefined : quoted.get(quoteKey(request.chatId, request.quoteId))
-            if (request.quoteId !== undefined && !original) throw new Error('Baileys quote is no longer available')
-            const sent = await current.sendMessage(request.chatId, {
-                text: request.text,
-                ...(request.mentions?.length ? { mentions: [...request.mentions] } : {}),
-            }, original ? { quoted: original } : undefined)
-            if (socket() !== current) throw new Error('Baileys connection changed during send')
-            if (!sent?.key.id) throw new Error('Baileys did not return a message ID')
-            remember(request.chatId, sent.key.id, sent)
-            return { id: sent.key.id }
+            const entry = messages.get(messageKey(request.chatId, request.messageId))
+            if (!entry || entry.mediaId !== request.media.id || nativeMedia(entry.raw)?.media.kind !== request.media.kind) {
+                throw new Error('Baileys media reference is no longer available')
+            }
+            const result = await download(entry.raw, request.mode, {}, {
+                reuploadRequest: current.updateMediaMessage, logger: current.logger,
+            })
+            if ((current as unknown) !== connection.connection) {
+                if (result instanceof Readable) result.destroy()
+                throw new Error('Baileys connection changed during download')
+            }
+            return result
+        },
+        async mutateMessage(request) {
+            const key = resolveTarget(request).key
+            const chat = { chatId: request.chatId }
+            switch (request.kind) {
+                case 'edit':
+                    if (!key.fromMe) throw new Error('Cannot edit another sender’s Baileys message')
+                    return send(chat, { edit: key, text: request.text, mentions: request.mentions ? [...request.mentions] : undefined })
+                case 'delete': return send(chat, { delete: key })
+                case 'reaction': return send(chat, { react: { key, text: request.text } })
+                case 'pin': return send(chat, { pin: key, type: proto.PinInChat.Type.PIN_FOR_ALL, time: request.duration })
+                case 'unpin': return send(chat, { pin: key, type: proto.PinInChat.Type.UNPIN_FOR_ALL })
+            }
+        },
+        async forwardMessage(request) {
+            const raw = resolveTarget(request.source)
+            if (!nativeMedia(raw) && (raw.message !== normalizeMessageContent(raw.message) || !normalizeText(raw, bot))) throw new TransportUnsupportedError('forwarding this Baileys message')
+            return send({ chatId: request.chatId }, { forward: raw })
         },
         async groupParticipantsUpdate(chatId, participants, action) {
             const current = socket()

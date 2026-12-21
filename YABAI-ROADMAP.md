@@ -9,8 +9,8 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Latest repository tag | v1.17.3 — Adapter SDK |
-| Current development milestone | v1.17.4 — Normalized Baileys |
+| Latest repository tag | v1.17.4 — Normalized Baileys |
+| Current development milestone | v1.17.5 — Native media and message operations |
 | Next feature milestone | v1.18.0 Refinement |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
@@ -389,13 +389,13 @@ Example manifest shape (proposed):
 
 **Goal:** remove Baileys-specific dependencies and types from the core application framework without sacrificing typed context or security guarantees.
 
-**Baseline:** tagged v1.17.3 Adapter SDK. **Current branch:** `develop/1.17.4`.
+**Baseline:** tagged v1.17.4 Normalized Baileys. **Current branch:** `develop/1.17.5`.
 
 **Previous checkpoint (v1.17.1):** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime and owned declaration graph achieved in isolated checks, remaining internal compatibility wire migration pending; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-09 remains open; T-06 and T-07 are future alternative WhatsApp adapter work after v2.0.0. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
 
 **v1.17.2 candidate:** added normalized media and quoted messages, button/list ingress and sends, mutations and forwarding. Legacy media conversion is optional and lazy. See [the adapter contract](docs/TRANSPORT.md). The v1.17.3 branch adds an independently installable memory adapter and reusable conformance checks. Native adapter extraction and controlled WhatsApp verification remain open.
 
-**v1.17.4 checkpoint:** opt-in Baileys transport moves text, incoming reactions and group operations through the normalized bridge. The legacy native entry is unchanged. Native media/message operations, package extraction and controlled live integration remain open.
+**v1.17.4 checkpoint:** opt-in Baileys transport moves text, incoming reactions and group operations through the normalized bridge. The legacy native entry is unchanged. v1.17.5 adds ordinary media transfers, edits, deletes, reactions, pins and forwarding through the same contract. Package extraction and controlled live integration remain open.
 
 ### 9.1 Work packages
 
