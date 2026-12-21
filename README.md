@@ -279,3 +279,14 @@ app.scheduler({ limit: 32, maxQueue: 256, shutdown: 'drain' })
 Opt into bounded matched-command execution, per-policy FIFO admission, cooperative deadlines and graceful shutdown. See [Scheduler](docs/SCHEDULER.md) for policy inheritance, cancellation, overload behavior and limitations.
 
 For multi-message registration and confirmation flows in the development version, see [Conversation](docs/CONVERSATION.md).
+
+## Manifest (v1.16.0)
+
+Inspect application declarations without starting the transport:
+
+```ts
+const manifest = await app.getManifest()
+console.log(await app.getHelp({ scope: 'group' }))
+```
+
+Use `yabai manifest --app dist/app.js`, `yabai inspect --input manifest.json`, `yabai doctor`, `yabai help`, `yabai benchmark` and `yabai init my-bot --template modular` after building/installing the package. See [Manifest and developer tooling](docs/MANIFEST.md) for trusted inspection boundaries, four project templates, local tarball usage and release gates. The standalone `create-yabai` initializer source is not yet published.

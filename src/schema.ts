@@ -1,3 +1,4 @@
+import { rememberSchemaChildren, schemaChildren, type SchemaChildren } from './schema-tree.js'
 import { ValidationError, isYabaiOption } from './options.js'
 import type { InferOption, InferInput, OptionValue, Option, OptionConfig, OptionMetadata, Presence, SchemaOutput, ValidOption, ValidationIssue } from './types/options.js'
 
@@ -56,38 +57,39 @@ function collect(items: readonly [string, Option, unknown][], config?: OptionCon
 }
 
 // Module-private factory preserves the presence invariant; consumers use t factories.
-let createStructured: <I, T, P extends Presence = 'optional'>(type: string, async: boolean, decoder: Decoder<T>, meta?: OptionMetadata, contextFallback?: boolean) => StructuredOption<I, T, P>
+let createStructured: <I, T, P extends Presence = 'optional'>(type: string, async: boolean, decoder: Decoder<T>, meta?: OptionMetadata, contextFallback?: boolean, children?: SchemaChildren) => StructuredOption<I, T, P>
 /** Immutable structured schema. Async schemas must be parsed through the async API. */
 export class StructuredOption<I, T, P extends Presence = 'optional'> implements Option<T, P> {
     declare readonly '~Input': I
     declare readonly '~Value': T
     declare readonly '~Presence': P
     readonly meta: OptionMetadata
-    private constructor(readonly type: string, readonly async: boolean, private readonly decoder: Decoder<T>, meta: OptionMetadata = { required: false, presence: 'optional' }, readonly contextFallback = false, private readonly mapMessage?: (message: string) => string) {
+    private constructor(readonly type: string, readonly async: boolean, private readonly decoder: Decoder<T>, meta: OptionMetadata = { required: false, presence: 'optional' }, readonly contextFallback = false, private readonly mapMessage?: (message: string) => string, children?: SchemaChildren) {
         this.meta = Object.freeze({ ...meta })
+        rememberSchemaChildren(this, children)
         Object.freeze(this)
     }
-    static { createStructured = (type, async, decoder, meta, fallback) => new StructuredOption(type, async, decoder, meta, fallback) }
+    static { createStructured = (type, async, decoder, meta, fallback, children) => new StructuredOption(type, async, decoder, meta, fallback, undefined, children) }
     private presence<Q extends Presence>(presence: Q, value?: I): StructuredOption<I, T, Q> {
         const { default: _, ...meta } = this.meta
-        return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...meta, presence, required: presence === 'required', ...(presence === 'default' ? { default: value } : {}) }), this.contextFallback, this.mapMessage)
+        return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...meta, presence, required: presence === 'required', ...(presence === 'default' ? { default: value } : {}) }), this.contextFallback, this.mapMessage, schemaChildren(this))
     }
     required(): StructuredOption<I, T, 'required'> { return this.presence('required') }
     optional(): StructuredOption<I, T, 'optional'> { return this.presence('optional') }
     default(value: Exclude<I, undefined>): StructuredOption<I, T, 'default'> { if (value === undefined) throw new TypeError('Default cannot be undefined'); return this.presence('default', value) }
     alias(alias: string): StructuredOption<I, T, P> {
         if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(alias) || unsafe.has(alias)) throw new TypeError('Invalid flag alias')
-        return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...this.meta, alias }), this.contextFallback, this.mapMessage)
+        return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...this.meta, alias }), this.contextFallback, this.mapMessage, schemaChildren(this))
     }
-    description(description: string): StructuredOption<I, T, P> { return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...this.meta, description }), this.contextFallback, this.mapMessage) }
+    description(description: string): StructuredOption<I, T, P> { return new StructuredOption(this.type, this.async, this.decoder, Object.freeze({ ...this.meta, description }), this.contextFallback, this.mapMessage, schemaChildren(this)) }
     refine(predicate: (value: T) => boolean, message = 'Value failed refinement'): StructuredOption<I, T, P> {
-        return new StructuredOption(this.type, this.async, (value, config) => then(this.decoder(value, config), r => !r.success || (value === undefined && r.value === undefined) ? r : syncPredicate(predicate, r.value) ? r : fail('refinement', message)), this.meta, this.contextFallback, this.mapMessage)
+        return new StructuredOption(this.type, this.async, (value, config) => then(this.decoder(value, config), r => !r.success || (value === undefined && r.value === undefined) ? r : syncPredicate(predicate, r.value) ? r : fail('refinement', message)), this.meta, this.contextFallback, this.mapMessage, schemaChildren(this))
     }
     refineAsync(predicate: (value: T) => Maybe<boolean>, message = 'Value failed refinement'): StructuredOption<I, T, P> {
-        return new StructuredOption(this.type, true, async (value, config) => { const r = await this.decoder(value, config); return !r.success || (value === undefined && r.value === undefined) ? r : await predicate(r.value) === true ? r : fail('refinement', message) }, this.meta, this.contextFallback, this.mapMessage)
+        return new StructuredOption(this.type, true, async (value, config) => { const r = await this.decoder(value, config); return !r.success || (value === undefined && r.value === undefined) ? r : await predicate(r.value) === true ? r : fail('refinement', message) }, this.meta, this.contextFallback, this.mapMessage, schemaChildren(this))
     }
     error(mapMessage: (message: string) => string): StructuredOption<I, T, P> {
-        return new StructuredOption(this.type, this.async, this.decoder, this.meta, this.contextFallback, mapMessage)
+        return new StructuredOption(this.type, this.async, this.decoder, this.meta, this.contextFallback, mapMessage, schemaChildren(this))
     }
     private evaluate(value: unknown, config?: OptionConfig): Maybe<Result<SchemaOutput<T, P>>> {
         if (value === undefined && this.meta.presence === 'default') value = this.meta.default
@@ -139,7 +141,7 @@ export function array<S extends Option>(item: S): StructuredOption<Input<S>[], O
             items.push([String(i), item, d.value])
         }
         return then(collect(items, config), r => r.success ? ok(Object.values(r.value) as Output<S>[]) : r)
-    })
+    }, undefined, false, [['item', item]])
 }
 /** Consume remaining decoded positional tokens as a single string in command input. */
 export function rest(): StructuredOption<string, string> {
@@ -157,7 +159,7 @@ export function tuple<const S extends readonly Option[]>(...schemas: S): Structu
             items.push([String(i), shape[i], d.value])
         }
         return then(collect(items, config), r => r.success ? ok(Object.values(r.value) as TupleOutput<S>) : r)
-    })
+    }, undefined, false, shape.map((schema, i) => [String(i), schema]))
 }
 export function object<const S extends Shape>(shape: S): StructuredOption<ObjectInput<S>, ObjectOutput<S>> {
     const fields = entries(shape)
@@ -171,7 +173,7 @@ export function object<const S extends Shape>(shape: S): StructuredOption<Object
         if (extra.length) return failure(extra.map(([key]) => ({ code: 'unknown_key', message: `Unknown field: ${key}`, path: [key] })))
         const input = new Map(values)
         return then(collect(schemas.map(([key, schema]) => [key, schema, input.get(key)]), config), r => r.success ? ok(r.value as ObjectOutput<S>) : r)
-    })
+    }, undefined, false, schemas)
 }
 export function record<S extends Option>(schema: S): StructuredOption<Record<string, Input<S>>, Record<string, Output<S>>> {
     assertSchema(schema)
@@ -179,7 +181,7 @@ export function record<S extends Option>(schema: S): StructuredOption<Record<str
         const values = entries(value)
         if (!values) return fail('record', 'Expected a plain record with safe own data fields')
         return then(collect(values.map(([key, v]) => [key, schema, v]), config), r => r.success ? ok(r.value as Record<string, Output<S>>) : r)
-    })
+    }, undefined, false, [['value', schema]])
 }
 export function union<const S extends readonly [Option, ...Option[]]>(...schemas: S): StructuredOption<Input<S[number]>, OptionValue<S[number]>> {
     if (!schemas.length || schemas.length > 64) throw new TypeError('Union requires 1–64 schemas')
@@ -188,12 +190,12 @@ export function union<const S extends readonly [Option, ...Option[]]>(...schemas
     return createStructured('union', choices.some(isAsync), (value, config) => {
         const tryAt = (index: number): Maybe<Result<OptionValue<S[number]>>> => index === choices.length ? fail('union', 'Value did not match any union member') : then(child(choices[index], value, config), r => r.success ? ok(r.value as OptionValue<S[number]>) : tryAt(index + 1))
         return tryAt(0)
-    })
+    }, undefined, false, choices.map((schema, i) => [String(i), schema]))
 }
 function contextFallback(schema: Option): boolean { return schema.meta.presence !== 'default' && (schema.type === 'user' || (schema instanceof StructuredOption && schema.contextFallback)) }
 export function nullable<S extends Option>(schema: S): StructuredOption<Input<S> | null, OptionValue<S> | null, S['~Presence']> {
     assertSchema(schema)
-    return createStructured('nullable', isAsync(schema), (value, config) => value === null ? ok(null) : child(schema, value, config) as Maybe<Result<OptionValue<S>>>, schema.meta, contextFallback(schema))
+    return createStructured('nullable', isAsync(schema), (value, config) => value === null ? ok(null) : child(schema, value, config) as Maybe<Result<OptionValue<S>>>, schema.meta, contextFallback(schema), [['input', schema]])
 }
 export function transform<S extends Option, T>(schema: S, fn: (value: OptionValue<S>) => T): StructuredOption<Input<S>, T, S['~Presence']> {
     assertSchema(schema)
@@ -203,11 +205,11 @@ export function transform<S extends Option, T>(schema: S, fn: (value: OptionValu
         const output = fn(r.value as OptionValue<S>)
         if (output && typeof (output as unknown as PromiseLike<unknown>).then === 'function') { void Promise.resolve(output).catch(() => {}); throw new TypeError('Use transformAsync for asynchronous transforms') }
         return ok(output)
-    }), schema.meta, contextFallback(schema))
+    }), schema.meta, contextFallback(schema), [['input', schema]])
 }
 export function transformAsync<S extends Option, T>(schema: S, fn: (value: OptionValue<S>) => Maybe<T>): StructuredOption<Input<S>, T, S['~Presence']> {
     assertSchema(schema)
-    return createStructured('transform', true, async (value, config) => { const r = await child(schema, value, config); return r.success ? ok(value === undefined && r.value === undefined ? undefined as T : await fn(r.value as OptionValue<S>)) : r }, schema.meta, contextFallback(schema))
+    return createStructured('transform', true, async (value, config) => { const r = await child(schema, value, config); return r.success ? ok(value === undefined && r.value === undefined ? undefined as T : await fn(r.value as OptionValue<S>)) : r }, schema.meta, contextFallback(schema), [['input', schema]])
 }
 export function json<S extends Option>(schema: S): StructuredOption<string, OptionValue<S>, S['~Presence'] extends 'required' ? 'required' : 'optional'> {
     assertSchema(schema)
@@ -216,7 +218,7 @@ export function json<S extends Option>(schema: S): StructuredOption<string, Opti
         let parsed: unknown
         try { parsed = JSON.parse(value) } catch { return fail('json', 'Invalid JSON') }
         return child(schema, parsed, config) as Maybe<Result<OptionValue<S>>>
-    }, Object.freeze({ required: schema.meta.required, presence: schema.meta.required ? 'required' : 'optional' }))
+    }, Object.freeze({ required: schema.meta.required, presence: schema.meta.required ? 'required' : 'optional' }), false, [['input', schema]])
 }
 export function custom<I, T>(decoder: (value: unknown) => Result<T>): StructuredOption<I, T> { return createStructured('custom', false, decoder) }
 export function customAsync<I, T>(decoder: (value: unknown) => Maybe<Result<T>>): StructuredOption<I, T> { return createStructured('custom', true, async value => decoder(value)) }
@@ -247,7 +249,7 @@ export function refineAsync<S extends Option>(schema: S, predicate: (value: Opti
         if (!r.success) return r
         const output = r.value as OptionValue<S>
         return value === undefined && output === undefined || await predicate(output) === true ? ok(output) : fail('refinement', message)
-    }, schema.meta, contextFallback(schema))
+    }, schema.meta, contextFallback(schema), [['input', schema]])
 }
 
 /** Milliseconds or a nonnegative integer followed by ms/s/m/h/d/w. */
@@ -312,5 +314,5 @@ export function intersect<const S extends readonly [Option, Option, ...Option[]]
         let result = child(members[0], value, config)
         for (const schema of members.slice(1)) result = then(result, current => !current.success ? current : then(child(schema, value, config), next => next.success ? mergeOutputs(current.value, next.value) : next))
         return result as Maybe<Result<IntersectOutput<S>>>
-    })
+    }, undefined, false, members.map((schema, i) => [String(i), schema]))
 }

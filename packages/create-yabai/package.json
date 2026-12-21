@@ -1,0 +1,10 @@
+{
+  "name": "create-yabai",
+  "version": "1.16.0",
+  "description": "YabaiJS project initializer",
+  "type": "module",
+  "bin": { "create-yabai": "./index.mjs" },
+  "files": ["index.mjs", "README.md"],
+  "dependencies": { "yabai": "1.16.0" },
+  "license": "MIT"
+}

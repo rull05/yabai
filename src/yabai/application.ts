@@ -1,3 +1,5 @@
+import { type ManifestPlugin } from '../manifest.js'
+import type { SchemaTree } from '../schema-tree.js'
 import { traceSpan } from '../trace.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Command } from '../command/command.js'
@@ -31,6 +33,7 @@ export class ApplicationEngine {
     #stopping?: Promise<void>
     #root?: AnyCommand
     #plugins: PluginDefinition[] = []
+    #pluginEdges = new Map<string, string[]>()
     #entered: PluginDefinition[] = []
     #context?: PluginContext<any>
     #accepting = false
@@ -71,12 +74,25 @@ export class ApplicationEngine {
     }
     get pluginNames(): readonly string[] { return Object.freeze(this.#plugins.map(plugin => plugin.name)) }
 
+    getManifestPlugins(): readonly ManifestPlugin[] {
+        return Object.freeze(this.#plugins.map(plugin => Object.freeze({
+            name: plugin.name,
+            dependencies: Object.freeze([...new Set(this.#pluginEdges.get(plugin.name) ?? [])]),
+            commands: Object.freeze(plugin.commands.map(command => command.name)),
+            startHooks: plugin.start.length, stopHooks: plugin.stop.length,
+        })))
+    }
+    getManifestRoot(): { models: readonly Readonly<{ name: string; schema: SchemaTree }>[]; macros: readonly string[] } {
+        return { models: this.#root?.getManifestModels() ?? [], macros: this.#root?.getMacroNames() ?? [] }
+    }
+
     prepare(publish: Publish): Promise<void> {
         this.assertExternal()
         if (this.#prepared) return this.#prepared
         this.#phase = 'preparing'
         this.#prepared = Promise.resolve().then(() => this.inside('lifecycle', async () => {
-            const plugins = await traceSpan('pluginResolve', () => resolvePlugins(this.#sources))
+            const edges = new Map<string, string[]>()
+            const plugins = await traceSpan('pluginResolve', () => resolvePlugins(this.#sources, edges))
             const root = new Command().as('global')
             const extension = (fn: ApplicationExtension) => {
                 const result = fn(root as AnyCommand)
@@ -104,6 +120,7 @@ export class ApplicationEngine {
             // Publish only after all dependency resolution and declaration validation succeed.
             publish(commands)
             this.#plugins = plugins
+            this.#pluginEdges = edges
             this.#root = root as AnyCommand
             this.#context = context
             this.#phase = 'prepared'

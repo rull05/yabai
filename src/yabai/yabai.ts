@@ -1,3 +1,4 @@
+import { describeCommands, generateHelp, MANIFEST_VERSION, FRAMEWORK_VERSION, type ApplicationManifest, type HelpOptions } from '../manifest.js'
 import type { ConversationStore } from '../conversation-store.js'
 import { notifyCollectorReady } from '../baileys/batch.js'
 import { conversations } from '../conversation.js'
@@ -157,6 +158,22 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   get store(): S['store'] { return this.applicationContext.store }
   get pluginNames(): readonly string[] { return this.#application?.pluginNames ?? Object.freeze([]) }
   get applicationPhase(): ApplicationPhase { return this.#application?.phase ?? 'standalone' }
+
+  /** Prepare declaration metadata only. Does not call run(), connect(), or plugin start hooks. */
+  async getManifest(): Promise<ApplicationManifest> {
+    if (this.#application && (this.applicationPhase === 'declaring' || this.applicationPhase === 'preparing' || this.applicationPhase === 'failed')) await withoutTrace(() => this.prepareInternal())
+    const root = this.#application?.getManifestRoot()
+    const scheduler = getScheduler(this)?.configuration
+    return Object.freeze({
+      manifestVersion: MANIFEST_VERSION, frameworkVersion: FRAMEWORK_VERSION,
+      application: this.#application ? 'managed' : 'standalone', executionMode: this.executionMode, contextMode: this.contextMode,
+      ...(scheduler ? { scheduler } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
+      models: Object.freeze(root?.models ?? []), macros: Object.freeze(root?.macros ?? []),
+      commands: describeCommands([...this.commands].filter(([, entry]) => !this.#application || this.#application.owns(entry.cmd, true)).map(([name, entry]) => [name, entry.cmd] as const), this.config.prefix),
+    })
+  }
+
+  async getHelp(options?: HelpOptions): Promise<string> { return generateHelp(await this.getManifest(), options) }
 
   /** Replace trace subscriptions atomically; existing traces keep their configuration. */
   trace(configure: (subscriptions: TraceSubscriptions) => unknown, options?: TraceOptions): this {

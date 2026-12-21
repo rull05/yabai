@@ -79,6 +79,7 @@ export class Scheduler {
     #timedOut = 0
     #drainers: (() => void)[] = []
     get enabled(): boolean { return this.#enabled }
+    get configuration(): Readonly<Required<SchedulerOptions>> | undefined { return this.#enabled ? Object.freeze({ limit: this.#limit, maxQueue: this.#maxQueue, shutdown: this.#shutdown }) : undefined }
     get accepting(): boolean { return this.#accepting }
     get stats(): SchedulerStats { return Object.freeze({ active: this.#active.size, queued: this.#queue.length, admitted: this.#admitted, rejected: this.#rejected, cancelled: this.#cancelled, timedOut: this.#timedOut, accepting: this.#accepting }) }
     configure(options: SchedulerOptions): void {
