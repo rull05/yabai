@@ -1,4 +1,5 @@
-import { conversations, markEdited } from '../conversation.js'
+import { conversations } from '../conversation.js'
+import { markEdited } from '../message/conversation-source.js'
 import { watchBatch } from './batch.js'
 import { EventEmitter } from 'node:events'
 import type { Boom } from '@hapi/boom'
