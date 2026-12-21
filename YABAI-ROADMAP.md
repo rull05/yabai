@@ -17,7 +17,7 @@
 
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
-**Checkout update (2026-12-21):** this checkout contains the Scheduler merge tagged `v1.14.0` (d838bc5). Development has started on `develop/1.15.0`; the supplied evidence and checklist below are the original planning snapshot, not a fresh release report. See [the Conversation contract](docs/CONVERSATION.md) for the implemented in-memory flows, limits and migration notes. The development lockfile was updated after verifying all eight audit findings; a clean install reported zero known vulnerabilities. No live adapter or stable Conversation release is claimed. Restart-resumable state machines, reaction-based answering and release packaging remain open.
+**Checkout update (2026-12-21):** this checkout contains the Scheduler merge tagged `v1.14.0` (d838bc5). Development has started on `develop/1.15.0`; the supplied evidence and checklist below are the original planning snapshot, not a fresh release report. See [the Conversation contract](docs/CONVERSATION.md) for the implemented in-memory flows, limits and migration notes. The development lockfile was updated after verifying all eight audit findings; a clean install reported zero known vulnerabilities. No live adapter or stable Conversation release is claimed. Targeted reaction answers are implemented and covered by synthetic adapter tests. Restart-resumable state machines and release packaging remain open.
 
 ## Contents
 

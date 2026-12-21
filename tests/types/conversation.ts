@@ -14,3 +14,10 @@ new Command().action(async ({ conversation }) => {
 })
 // @ts-expect-error the conversation handle is reserved
 new Command().decorate('conversation', {})
+
+new Command().action(async ({ conversation }) => {
+    const emoji: string = await conversation.waitForReaction('poll', { filter: text => text === '👍' })
+    // @ts-expect-error reaction collectors require a target message ID
+    await conversation.waitForReaction()
+    return emoji
+})
