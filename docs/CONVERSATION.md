@@ -35,6 +35,15 @@ Await each step. An awaiting command keeps its scheduler slot. Timeouts cannot i
 
 ## Events and migration
 
-Existing `message` listeners retain their full message context for ordinary messages. The Baileys adapter also emits typed `reaction` (chat ID, target message ID, emoji; empty text for removal), `group.join` and `group.leave` (chat ID and participant IDs). These notifications do not authorize transitions and reactions are not text replies.
+Existing `message` listeners retain their full message context for ordinary messages. The Baileys adapter also emits typed `reaction` (chat ID, target message ID, emoji; empty text for removal), `group.join` and `group.leave` (chat ID and participant IDs). Notifications do not authorize transitions. Reactions never satisfy ordinary text waits. To accept a reaction on a **known message ID** in this chat:
+
+```ts
+const vote = await conversation.waitForReaction(pollMessageId, {
+    filter: emoji => emoji === '👍' || emoji === '👎',
+    timeout: 30_000,
+})
+```
+
+Register the wait before asking the user to react; earlier reactions are not replayed. Only a non-empty reaction from the session owner to that target is eligible. Removing an emoji does not count. Baileys can report one reaction in both a message upsert and a reaction notification: the reaction's envelope ID prevents double counting within the normal deduplication window. The public reaction notification still fires for observers. Adapters without reaction ingress cannot complete a reaction wait; use a text alternative there.
 
 Rename any decorator or derived field named `conversation`; it is now reserved. The optional MongoDB adapter requires a patched 7.10.1-or-newer 7.x driver. Run `npm run benchmark:conversation` to exercise saturation and cleanup with synthetic group traffic.

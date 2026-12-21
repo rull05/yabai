@@ -172,6 +172,12 @@ export const buildAdapter = (
           if (!active()) return
           for (const { key, reaction } of entries) {
             if (!key.remoteJid || !key.id) continue
+            // Baileys puts the actor's envelope in reaction.key, not in the target key.
+            if (reaction.key?.id && reaction.key.remoteJid === key.remoteJid) {
+              conversations(instance).deliver({
+                key: reaction.key, message: { reactionMessage: { key, text: reaction.text } },
+              })
+            }
             instance.emit('reaction', { chatId: key.remoteJid, messageId: key.id, text: reaction.text ?? '' })
           }
         })

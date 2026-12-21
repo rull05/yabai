@@ -15,6 +15,7 @@ export interface WaitOptions {
 export interface Conversation {
     readonly state: Record<string, unknown>
     waitFor(options?: WaitOptions): Promise<string>
+    waitForReaction(messageId: string, options?: WaitOptions): Promise<string>
     ask<T>(prompt: string, schema: { parseAsync(value: unknown): Promise<T> }, options?: WaitOptions): Promise<T>
     cancel(): void
 }
@@ -38,7 +39,7 @@ function ownerKey(message: WAMessage): string | undefined {
     if (sender) return JSON.stringify([group ? key.remoteJid : sender, sender])
 }
 
-type Waiter = { offer(text: string): boolean; reject(error: unknown): void }
+type Waiter = { reactionTarget?: string; offer(text: string): boolean; reject(error: unknown): void }
 type Session = { waiter?: Waiter; close(): void }
 
 export class ConversationRegistry {
@@ -54,7 +55,13 @@ export class ConversationRegistry {
         if (this.consumed.has(id)) return true
         const waiter = this.sessions.get(key)?.waiter
         if (!waiter) return false
-        const { text } = readMessageEnvelope(message)
+        const envelope = readMessageEnvelope(message)
+        const reaction = envelope.message?.reactionMessage
+        if (reaction) {
+            if (!waiter.reactionTarget || reaction.key?.id !== waiter.reactionTarget ||
+                reaction.key.remoteJid !== message.key.remoteJid) return false
+        } else if (waiter.reactionTarget) return false
+        const text = reaction ? reaction.text : envelope.text
         if (typeof text !== 'string' || !text || !waiter.offer(text)) return false
         this.consumed.add(id)
         if (this.consumed.size > 4096) this.consumed.delete(this.consumed.values().next().value!)
@@ -85,7 +92,7 @@ function create(ctx: AnyYabaiContext): Conversation {
             if (key && registry.sessions.get(key) === session) registry.sessions.delete(key)
         },
     }
-    async function collect<T>(decode: (text: string) => Promise<T>, options: WaitOptions, prompt?: string): Promise<T> {
+    async function collect<T>(decode: (text: string) => Promise<T>, options: WaitOptions, prompt?: string, reactionTarget?: string): Promise<T> {
         const signal = ctx.signal
         signal.throwIfAborted()
         if (!key || registry.closed || cancelled) throw new Error('Conversation unavailable')
@@ -102,7 +109,7 @@ function create(ctx: AnyYabaiContext): Conversation {
         const timer = setTimeout(() => reject(new Error('Conversation timed out')), timeout)
         signal.addEventListener('abort', abort, { once: true })
         let claimed = false
-        session.waiter = { reject, offer(text) {
+        session.waiter = { reactionTarget, reject, offer(text) {
             if (claimed) return false
             try {
                 if (options.filter && options.filter(text) !== true) return false
@@ -137,6 +144,10 @@ function create(ctx: AnyYabaiContext): Conversation {
     return Object.freeze<Conversation>({
         state: Object.create(null),
         waitFor: (options = {}) => traceSpan('conversation', () => collect(async text => text, options)),
+        async waitForReaction(messageId, options = {}) {
+            if (typeof messageId !== 'string' || !messageId.trim()) throw new TypeError('Expected a reaction target message ID')
+            return traceSpan('conversation', () => collect(async text => text, options, undefined, messageId))
+        },
         ask: (prompt, schema, options = {}) => traceSpan('conversation', () => collect(text => schema.parseAsync(text), options, prompt)),
         cancel: session.close,
     })

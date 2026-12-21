@@ -83,3 +83,45 @@ test('adapter emits normalized membership and reaction events only on the active
   ev.emit('group-participants.update', { ...update, action: 'remove' })
   assert.deepEqual(seen, [{ chatId: 'group', participantIds: ['member'] }, { chatId: 'group', messageId: 'target', text: '👍' }])
 })
+
+test('reaction steps match actor and target, ignore removals, and deduplicate event/upsert delivery', async () => {
+  const { Yabai, Command } = await import('../dist/index.js')
+  let socket
+  const app = new Yabai({ auth: { state: { creds: {}, keys: {} } }, baileys: inst =>
+    buildAdapter(inst, () => socket = { ev: new EventEmitter(), ws: new EventEmitter(), logger, end() {} })
+  }).usePrefix('!').useContextMode('prism').scheduler({ limit: 1 })
+  const answers = []
+  app.register(new Command().name('vote').requires('basic').action(async ({ conversation }) => {
+    const options = { timeout: 1000, filter: emoji => emoji === '👍' || emoji === '👎' }
+    answers.push(await conversation.waitForReaction('poll', options))
+    answers.push(await conversation.waitForReaction('poll', options))
+  }))
+  await app.run()
+  try {
+    const actor = { remoteJid: '123@g.us', participant: '42@s.whatsapp.net', id: 'first' }
+    const target = { remoteJid: actor.remoteJid, id: 'poll', fromMe: true }
+    const notify = (key, text, message = target) =>
+      socket.ev.emit('messages.reaction', [{ key: message, reaction: { key, text } }])
+    const command = app.handle({ key: { ...actor, id: 'cmd' }, message: { conversation: '!vote' } }, socket)
+    await tick()
+    notify({ ...actor, participant: '11@s.whatsapp.net' }, '👎')
+    notify({ ...actor, participant: undefined }, '👎')
+    notify({ ...actor, fromMe: true }, '👎')
+    notify(actor, '👎', { ...target, remoteJid: '456@g.us' })
+    notify(actor, '👎', { ...target, id: 'another' })
+    notify(actor, '')
+    notify(actor, '🤔')
+    await app.handle({ key: { ...actor, id: 'text' }, message: { conversation: '👎' } }, socket)
+    assert.deepEqual(answers, [])
+    notify(actor, '👍')
+    await tick()
+    assert.deepEqual(answers, ['👍'])
+    const raw = { reactionMessage: { key: target, text: '👍' } }
+    await app.handle({ key: actor, message: raw }, socket)
+    notify(actor, '👍')
+    await app.handle({ key: { ...actor, id: 'second' }, message: { reactionMessage: { key: target, text: '👎' } } }, socket)
+    await command
+    assert.deepEqual(answers, ['👍', '👎'])
+    assert.deepEqual(app.getConversationStats(), { sessions: 0, waiters: 0 })
+  } finally { await app.stop() }
+})
