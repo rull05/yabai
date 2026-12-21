@@ -1,7 +1,7 @@
 import { traceSpan } from './trace.js'
 import { notifyCollectorReady } from './transport/batch.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { WAMessage } from 'baileys'
+import type { MessageEnvelope } from './transport/types.js'
 import { conversationSource, ownerKey } from './message/conversation-source.js'
 import { checkCancellation } from './scheduler.js'
 import { MemoryConversationStore, type ConversationStore } from './conversation-store.js'
@@ -83,7 +83,7 @@ export class ConversationRegistry {
         this.drained = undefined
     }
 
-    deliver(message: WAMessage): boolean {
+    deliver(message: MessageEnvelope): boolean {
         if ((!this.sessions.size && !this.consumed.size) || !message.key.id) return false
         const key = ownerKey(message)
         if (!key) return false

@@ -3,7 +3,7 @@ import { installSignal, checkCancellation } from '../scheduler.js'
 import { commandTokens, quoteCommandArgument } from '../utils/lexer.js'
 import { ExecutionError } from './control.js'
 import { extendContext } from './context-fields.js'
-import type { WASocket } from 'baileys'
+import type { RuntimeConnection } from '../transport/types.js'
 import type { Yabai } from '../yabai/yabai.js'
 import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, YabaiCommandMatchResult, YabaiContextRedirect } from '../types/index.js'
 
@@ -16,7 +16,7 @@ export function redirectPath(message: object, target: AnyCommand): readonly AnyC
 type RedirectAccess = {
     prepare?(command: AnyCommand, message: AnyYabaiMessage): Promise<void> | undefined
     acceptsScope(command: AnyCommand, kind: AnyYabaiMessage['kind']): boolean
-    buildContext(command: AnyCommand, yabai: Yabai<any, any>, msg: AnyYabaiMessage, match: YabaiCommandMatchResult, conn: WASocket): AnyYabaiContext
+    buildContext(command: AnyCommand, yabai: Yabai<any, any>, msg: AnyYabaiMessage, match: YabaiCommandMatchResult, conn: RuntimeConnection): AnyYabaiContext
 }
 
 /** Construct the target context on the supplied per-dispatch message clone. */
@@ -25,7 +25,7 @@ export function buildContext(
     yabai: Yabai<any, any>,
     msg: AnyYabaiMessage,
     match: YabaiCommandMatchResult,
-    conn: WASocket,
+    conn: RuntimeConnection,
     redirect: YabaiContextRedirect,
 ): AnyYabaiContext {
     const context = Object.assign(msg, match, {
@@ -47,7 +47,7 @@ export function createRedirectFunction(
     yabai: Yabai<any, any>,
     msg: AnyYabaiMessage,
     cmdMatch: YabaiCommandMatchResult,
-    conn: WASocket,
+    conn: RuntimeConnection,
     path: readonly AnyCommand[],
     access: RedirectAccess,
 ): YabaiContextRedirect {

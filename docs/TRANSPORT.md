@@ -1,8 +1,10 @@
-# Transport boundary (v1.17.0)
+# Transport — Core Independence (v1.17.1)
 
 ## Status
 
-This release introduces a portable **runtime** entry point and a normalized adapter contract. It is an incremental extraction, not completion of all Transport work packages. The original `yabai` entry still installs the native Baileys codecs and adapter; existing authentication, message, group and response APIs remain available there. `yabai/core` can run normalized text applications without loading or installing Baileys at runtime. `yabai/transport` exposes the standalone contract without Baileys type imports. The core's compatibility context/message/socket declarations still reference Baileys types; a full consumer TypeScript build without Baileys types is **not supported yet**. No real wwebjs or Whatsmeow implementation is shipped.
+v1.17.0 introduced a portable runtime and normalized WhatsApp adapter contract. v1.17.1 replaces transitive Baileys imports in the portable **source and declaration graph** with Yabai-owned types. The existing root still initializes native Baileys support. The `yabai/core` and `yabai/transport` entry points need neither Baileys runtime code nor its declarations for the supported normalized operations. Yabai remains WhatsApp-specific: canonical JIDs, PN/LID aliases, groups and participants are intentionally retained. The goal is library independence, not Telegram/Discord portability.
+
+The core now owns `MessageEnvelope`, `MessageKey`, `MessageBody`, `MessagePart`, `MessageContent`, `MessageSendOptions`, `GroupMetadata`, `GroupParticipantData`, `RuntimeConnection` and `RuntimeConnectionLifecycle`. The bridge constructs these without pretending they are `WASocket` or `WAMessage`. Native SDK type references and conversions remain confined to native adapter/auth modules. The legacy codec registration remains a process-local compatibility mechanism; a complete neutral media/response contract and adapter-owned native behavior are subsequent work. No alternative real WhatsApp adapter is shipped yet.
 
 ## Entry points
 
@@ -10,10 +12,10 @@ This release introduces a portable **runtime** entry point and a normalized adap
 | --- | --- | --- |
 | `yabai` | Existing native application entry and all common exports | Required |
 | `yabai/core` | Shared command engines and normalized adapter construction | Not required for normalized adapter |
-| `yabai/transport` | Transport contract and unsupported-operation error | Not required |
-| `yabai/baileys` | Native adapter factory | Required |
+| `yabai/transport` | Adapter contract, owned compatibility types and unsupported-operation error | Not required |
+| `yabai/baileys` | Native adapter factory and typed native socket access | Required |
 
-The package's historical `yabai/dist/*` paths are retained for compatibility, but direct internal imports do not initialize the legacy codec. Use the documented root for native operations. Existing Baileys authentication and scaffolds use the root unchanged. Both entry points export the same Command/Yabai classes; importing the legacy entry installs the native codec once for that module instance, including shared helper calls. The normalized bridge emits a deliberately limited native-compatible wire shape. The portable codec is not an alternative implementation of Baileys' full message normalization.
+The package's historical `yabai/dist/*` paths are retained for compatibility, but direct internal imports do not initialize the legacy codec. Use the documented root for native operations. Existing Baileys authentication and scaffolds use the root unchanged. Both entry points export the same Command/Yabai classes; importing the legacy entry installs the native codec once for that module instance, including shared helper calls. The normalized bridge emits a deliberately limited Yabai-owned compatibility shape. The portable codec is not an alternative implementation of Baileys' full message normalization. Native-only compatibility behavior continues to use the native codec if the root has initialized it.
 
 ## Adapter example (local, no WhatsApp connection)
 
@@ -59,7 +61,26 @@ Adapters own their authentication, transport resources, event normalization and 
 | Media send/download, edit, pin, delete, outgoing reaction, forwarding | Unsupported | Existing native behavior |
 | Native pairing, socket, auth API | Unsupported | Existing |
 
-Unsupported operations throw `TransportUnsupportedError` at the bridge boundary. Existing boolean moderation convenience methods can translate a thrown backend failure to `false`. Do not return fabricated group state or successful receipts for unsupported operations. The compatible `ctx.conn`, `app.baileys`, and `YabaiMessage.webMessage` remain typed as native shapes; for a normalized adapter these are **limited internal facades**, not real native sockets or protobuf messages. Do not call raw native operations on them. `app.transportInfo` and the optional `manifest.transport` expose only the normalized adapter name and implemented capability categories. Legacy manifest output is unchanged except for the framework version.
+Unsupported operations throw `TransportUnsupportedError` at the bridge boundary. Existing boolean moderation convenience methods can translate a thrown backend failure to `false`. Do not return fabricated group state or successful receipts for unsupported operations. The core `ctx.conn`, `app.connection.connection`, and `YabaiMessage.webMessage` are now typed as Yabai-owned interfaces, not native SDK objects. `app.baileys` remains a deprecated alias of `app.connection` for migration. `app.transportInfo` and the optional `manifest.transport` expose only the normalized adapter name and implemented capability categories. Legacy manifest output is unchanged except for the framework version.
+
+## Migration from 1.17.0
+
+- Portable code imports `Yabai`, `Command`, and adapter types from `yabai/core` or `yabai/transport`. `conn` now exposes only the shared operation surface. `webMessage` exposes only the compatibility fields that core reads. The message body is not an exhaustive protobuf schema; native fields outside the owned shape are not promised by the portable API.
+- Use `app.connection` for connection lifecycle inspection, rather than `app.baileys`. `app.run()` / `app.stop()` remain the normal lifecycle APIs.
+- Native-only socket operations use `getBaileysSocket(app)` from `yabai/baileys`. It returns `null` while disconnected, rejects normalized transports and rejects custom connection objects not issued by the native adapter. `isBaileysSocket(conn)` narrows a connection to the native `WASocket` type when the native adapter issued it. Native SDK methods are not type-erased into portable contexts.
+- The root `yabai` still exports the native `AuthState` type. `yabai/core` retains an opaque legacy-auth compatibility type (`state: unknown`), not a portable authentication implementation. Adapters own authentication. `YabaiConfig` retains opaque extension options, but native SDK-specific option checking is no longer inferred from the core; explicitly type native configuration at the adapter boundary. Do not supply `auth` through config extensions.
+- `YabaiWASocket`, `BaileysConnection`, and `BaileysConnectedCallback` remain compatibility aliases to the owned shared interfaces. Native-specific fields previously inferred through these types must be migrated. Native-only code should import SDK types only within adapter-specific modules.
+- Media payload extensions are opaque in `MessageContent`; this is a transitional compatibility interface, not a complete capability-safe response union. Unsupported normalized operations still reject rather than emulate native functionality. Full media/capability typing is planned for 1.17.2.
+
+```ts
+import { Yabai } from 'yabai'
+import { getBaileysSocket } from 'yabai/baileys'
+
+// Inside a running native application:
+function nativeSocket(app: Yabai) {
+    return getBaileysSocket(app) // WASocket | null
+}
+```
 
 ## Identity, security and cache behavior
 
@@ -77,6 +98,7 @@ npm ci --ignore-scripts
 npm run build
 npm run test:types
 npm run test:declarations
+npm run test:core
 npm test
 npm run benchmark:transport
 npm run test:transport-package
@@ -85,23 +107,20 @@ npm audit
 npm audit --omit=dev
 ```
 
-`tests/transport.test.mjs` exercises the portable entry without importing the native entry; the import-denial subprocess forbids resolution of Baileys. `tests/transport-legacy.test.mjs` checks coexistence. The new package smoke test packs the built package and installs only production required dependencies into a fresh directory, verifies Baileys cannot resolve and executes a command using `yabai/core`. This needs actual registry dependencies; it is a local release gate. `benchmarks/transport.mjs` compares normalized bridge dispatch and native-shaped synthetic dispatch with identical compiled/Prism workloads and a native codec installed in both paths. It excludes network latency and uses alternating rounds; it is not a benchmark of alternative real WhatsApp libraries.
+`tests/transport.test.mjs` exercises the portable entry without importing the native entry; the import-denial subprocess forbids resolution of Baileys. `tests/transport-legacy.test.mjs` checks coexistence. `npm run test:core` type-checks the portable source closure and emits the portable declarations into a temporary directory, rejecting native adapter/auth files and Baileys imports. The package smoke test packs the built package and installs required dependencies plus Node typings into a fresh directory with optional dependencies omitted. It verifies Baileys cannot resolve, executes a command, type-checks and emits consumer declarations with `skipLibCheck: false`. The full package build still includes native adapter sources, so it requires the development dependencies; `test:core` is the source-only portable check. Real package installation needs registry dependencies and is a local release gate. `benchmarks/transport.mjs` compares normalized bridge dispatch and native-shaped synthetic dispatch with identical compiled/Prism workloads and a native codec installed in both paths. It excludes network latency and uses alternating rounds; it is not a benchmark of alternative real WhatsApp libraries.
 
 ## Remaining Transport gates
 
-Before claiming complete transport independence or advancing to a stable v2.0 API:
+1. **1.17.1 — Core Independence:** owned compatibility types and neutral declaration closure implemented. Confirm full installed-dependency build and independent package consumer smoke before tagging.
+2. **1.17.2 — Adapter Contract:** replace remaining compatibility wire/facade assumptions with a complete WhatsApp-specific message, response, quoted/media and capability contract. Keep the portable APIs honest about unsupported operations; extract optional media integrations and make native codecs adapter-owned.
+3. **1.17.3 — Adapter SDK:** migrate Baileys onto the same contract, establish package boundaries, ship an in-memory test adapter and conformance suite, and validate controlled live native authentication, send/receive, metadata, logout, reconnect and shutdown. Verify independent installed consumer builds.
+4. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
 
-1. Extract neutral message/context/socket/cache declarations and verify `yabai/core` type-checks without Baileys installed. Remove native type references from its public declaration graph.
-2. Replace the compatibility wire/facade internally with a neutral envelope and response contract; support normalized quoted/media/interactive content, cancellation, capabilities and reconnect lifecycles. Separate optional FFmpeg/media integration.
-3. Move the native adapter behind the same complete contract and validate real authentication, groups, responses, logout, reconnect and shutdown. Keep migration compatibility where justified.
-4. Build and independently test wwebjs and Whatsmeow adapters (Go bridge protocol/lifetime still to be specified). No real alternative backend support is claimed here.
-5. Finish independent consumer installation/type checks, choose package/workspace boundaries and publish only with permission.
+Alternative WhatsApp libraries (wwebjs, Whatsmeow, official Cloud API where suitable) are future adapter opportunities, not requirements before v2.0.0. No Telegram/Discord or universal messaging expansion is in scope. Do not claim production support for an adapter without its own conformance and integration evidence.
 
-A focused Transport continuation is preferable to treating these items as finished or deferring all of them to general Refinement.
+### Candidate evidence (1.17.1)
 
-### Candidate evidence
-
-- Node v22.16.0: 237/237 runtime cases passed (224 existing, 13 new), using external dependency mocks and real `node:sqlite`.
-- All 12 portable tests passed after physically removing the Baileys mock; one additional legacy/coexistence test requires the native entry. The subprocess import-denial test independently forbids Baileys resolution.
-- TypeScript 5.8.3 partial checks and declaration emit report the same 51 baseline dependency-related diagnostics plus three missing Baileys declarations in new files. Full TypeScript 7 checks are not verified. Offline `npm ci` fails on uncached `xtend@4.0.2`; `npm pack` invokes `prepare`, which also fails in this environment. Real consumer install and audit remain outstanding.
-- Synthetic compiled/Prism benchmark (5 x 5,000 messages, alternating order, mocked external dependencies): private hit 24.717 vs 24.662 µs, group hit 55.750 vs 56.678 µs, group miss 2.216 vs 2.963 µs (native-shaped vs normalized bridge). These are single-run medians, not release thresholds.
+- Node v22.16.0: 239/239 runtime tests passed with recreated external dependency mocks and real `node:sqlite`; 13 portable runtime tests pass with the Baileys mock physically removed.
+- TypeScript 5.8.3: `test:core` passed with Baileys absent and emitted 75 declaration files (including the consumer fixture) without native adapter/auth files or Baileys imports. A separate simulated consumer directory containing emitted declarations and Node typings, without Baileys, passed strict type-check and declaration emission with `skipLibCheck: false`.
+- Offline `npm ci` still fails on uncached `xtend@4.0.2`; native SDK/database typings are unavailable. Full project build, type and declaration checks with the actual TypeScript 7 dependencies, real package installs, scaffold gate, audit and live WhatsApp integration remain local verification gates. Source outside the native adapter/auth modules passed the core-only compiler using recreated dependency declarations. No mock dependencies are shipped.
+- Synthetic transport benchmark (Node v22.16.0; 5 × 5,000 messages, mock dependencies, native codec installed): private hit 31.551 vs 38.322 µs, group hit 83.329 vs 83.930 µs, group miss 2.734 vs 3.677 µs (native-shaped vs normalized). Single-run medians do not prove a performance regression or improvement compared with other environments. Both paths share the same engine.

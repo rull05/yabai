@@ -1,4 +1,4 @@
-import type { WAMessage } from 'baileys'
+import type { MessageEnvelope } from '../transport/types.js'
 import { jidDecode } from '../transport/protocol.js'
 
 import { IdEntry, YabaiSender } from '../types/index.js'
@@ -10,7 +10,7 @@ export class PrivateSender implements YabaiSender<'private'> {
   pushName?: string
   user: string
 
-  constructor({ id, pn }: IdEntry, message: WAMessage) {
+  constructor({ id, pn }: IdEntry, message: MessageEnvelope) {
     this.id = id
     this.pn = pn
     const jid = jidDecode(pn || id)

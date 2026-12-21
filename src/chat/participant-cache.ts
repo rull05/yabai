@@ -1,6 +1,6 @@
-import type { GroupMetadata } from 'baileys'
+import type { GroupMetadata } from '../transport/types.js'
 
-import type { Yabai } from '../index.js'
+import type { Yabai } from '../yabai/yabai.js'
 import { AnyYabaiGroupParticipant } from '../types/index.js'
 import { GroupParticipant } from '../participant/group-participant.js'
 

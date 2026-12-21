@@ -1,14 +1,4 @@
-import type {
-  AnyMediaMessageContent,
-  Contact,
-  GroupMetadata,
-   AuthenticationState,
-  proto,
-  UserFacingSocketConfig,
-  WAMessage,
-  WASocket,
-} from 'baileys'
-
+import type { GroupMetadata, MessageBody, MessageEnvelope, MessageSendOptions, RuntimeConnection, RuntimeConnectionLifecycle } from '../transport/types.js'
 import type {
   Command,
   GroupChat,
@@ -19,12 +9,12 @@ import type {
   PrivateSender,
 } from '../core.js'
 import { Includes, MaybeArray, MaybePromise, Prettify } from './common.js'
-import type { ILogger } from 'baileys/lib/Utils/logger.js'
 
 export type WithProp<T, K extends string, V> = T & Record<K, V>
 
+/** Opaque legacy credentials; native consumers import AuthState from yabai. */
 export type AuthState = {
-  state: AuthenticationState
+  state: unknown
   saveCreds: () => Promise<void>
 }
 
@@ -40,7 +30,7 @@ export type YabaiCache = {
 
 export interface Logger {
     level: string;
-    child(obj: Record<string, unknown>): ILogger;
+    child(obj: Record<string, unknown>): Logger;
     trace(obj: unknown, msg?: string): void;
     debug(obj: unknown, msg?: string): void;
     info(obj: unknown, msg?: string): void;
@@ -51,14 +41,8 @@ export interface Logger {
 
 
 
-type MessageObjectKeysRaw = {
-  [K in keyof proto.IMessage]: proto.IMessage[K] extends object | null | undefined
-    ? K
-    : never
-}[keyof proto.IMessage]
-
-export type MessageObjectKeys = Exclude<MessageObjectKeysRaw, undefined>
-export type AnyMessage = NonNullable<proto.Message[MessageObjectKeys]>
+export type MessageObjectKeys = keyof MessageBody
+export type AnyMessage = Exclude<NonNullable<MessageBody[keyof MessageBody]>, string>
 
 export type YabaiGroupParticipantRole = 'admin' | 'member' | 'superadmin'
 
@@ -104,12 +88,7 @@ export type YabaiCommandMatchResult = {
   subcommand: AnyCommand | undefined
 }
 
-export type YabaiMessageGenerationOpts = Prettify<
-  Omit<AnyMediaMessageContent, 'quoted'> & {
-    quoted?: WAMessage | null
-    to?: string
-  }
->
+export type YabaiMessageGenerationOpts = MessageSendOptions
 
 export type AnyYabaiGroupParticipant =
   | YabaiGroupParticipant<'admin'>
@@ -132,7 +111,8 @@ export type YabaiContextRedirect = (targetCommand: AnyCommand, input?: RedirectI
 
 export type AnyYabaiContext = YabaiContext<any, any, EmptySingleton> & Record<string, unknown>
 
-export type YabaiWASocket = Prettify<Omit<WASocket, 'user'> & { user: Contact }>
+/** @deprecated Use RuntimeConnection. */
+export type YabaiWASocket = RuntimeConnection
 
 export type EmptySingleton = {
   decorator: {}
@@ -371,7 +351,9 @@ export interface PairingOptions {
   onCode: (code: string) => any
 }
 
-export type YabaiConfig = Omit<UserFacingSocketConfig, 'auth'> & {
+export type YabaiConfig = {
+  [nativeOption: string]: unknown
+  auth?: never
   prefix: MaybeArray<string>
   pairing?: Partial<PairingOptions>
 }
@@ -462,7 +444,7 @@ type ResolvePermissions<
   : MetaPerm | P[number]
 
 export type YabaiEventMap = Prettify<{
-  start: WASocket
+  start: RuntimeConnection
   stop: void
   message: AnyYabaiMessage
   reaction: { chatId: string; messageId: string; text: string }
@@ -470,16 +452,8 @@ export type YabaiEventMap = Prettify<{
   'group.leave': { chatId: string; participantIds: readonly string[] }
 }>
 
-export type BaileysConnection = {
-  connection: WASocket | null
-  connect(callback?: (sock: WASocket) => void): Promise<void>
-  disconnect(error?: Error): Promise<void>
-}
-
-export type BaileysConnectedCallback = (sock: WASocket) => void
-
-export type AllMessages = proto.IMessage[keyof proto.IMessage]
-
-export type WithoutSenderKey = Prettify<
-  Exclude<AllMessages, proto.Message.ISenderKeyDistributionMessage | undefined>
->
+/** @deprecated Use RuntimeConnectionLifecycle. */
+export type BaileysConnection = RuntimeConnectionLifecycle
+export type BaileysConnectedCallback = (sock: RuntimeConnection) => void
+export type AllMessages = MessageBody[keyof MessageBody]
+export type WithoutSenderKey = NonNullable<AllMessages>

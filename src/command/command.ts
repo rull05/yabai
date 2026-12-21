@@ -3,7 +3,7 @@ import type { ManifestCommand, ManifestField } from '../manifest.js'
 import { conversations, finishConversation } from '../conversation.js'
 import { ensureScheduler, getScheduler, hasScheduledAncestor, createConcurrencyPolicy, validateTimeout, isCancelled, type ConcurrencyOptions, type ConcurrencyPolicy } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
-import type { WASocket } from 'baileys'
+import type { RuntimeConnection } from '../transport/types.js'
 
 import { EMPTY_STRING } from '../constants.js'
 import type { Yabai } from '../yabai/yabai.js'
@@ -1169,7 +1169,7 @@ export class Command<
     async handle(
         yabai: Yabai<any, any>,
         message: AnyYabaiMessage,
-        conn: WASocket,
+        conn: RuntimeConnection,
         prefix: MaybeArray<string>,
     ): Promise<YabaiCommandMatchResult | void> {
         if (typeof yabai.isCommandAllowed === 'function' && !yabai.isCommandAllowed(this)) return
@@ -1352,7 +1352,7 @@ export class Command<
         yabai: Yabai<any, any>,
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
-        conn: WASocket,
+        conn: RuntimeConnection,
     ): YabaiContext<Scope, Metadata, Singleton> {
         const target: AnyCommand = cmdMatch.subcommand ?? this
         return buildContext(target, yabai, msg, cmdMatch, conn,
@@ -1425,7 +1425,7 @@ export class Command<
         yabai: Yabai<any, any>,
         msg: AnyYabaiMessage,
         cmdMatch: YabaiCommandMatchResult,
-        conn: WASocket,
+        conn: RuntimeConnection,
         path: readonly AnyCommand[],
     ): YabaiContextRedirect {
         return createRedirectFunction(yabai, msg, cmdMatch, conn, path, {

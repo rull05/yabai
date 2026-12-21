@@ -1,9 +1,10 @@
+import type { TransportParticipantAction } from '../transport/contract.js'
 import assert from 'node:assert'
 
-import type { GroupMetadata, ParticipantAction, WAMessage, WASocket } from 'baileys'
+import type { GroupMetadata, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
 import { isJidGroup, jidNormalizedUser } from '../transport/protocol.js'
 
-import type { Yabai } from '../index.js'
+import type { Yabai } from '../yabai/yabai.js'
 import {
   AnyYabaiGroupParticipant,
   IdEntry,
@@ -25,11 +26,11 @@ export class GroupChat implements YabaiChat<'group'> {
 
   bot: YabaiSender<'group'>
 
-  protected _conn: WASocket
+  protected _conn: RuntimeConnection
   protected _yabai: Yabai<any, any>
   #groupMetadata: GroupMetadata
 
-  constructor(yabai: Yabai<any, any>, conn: WASocket, { id, pn }: IdEntry, message: WAMessage) {
+  constructor(yabai: Yabai<any, any>, conn: RuntimeConnection, { id, pn }: IdEntry, message: MessageEnvelope) {
     this._yabai = yabai
     this._conn = conn
     this.id = id
@@ -131,8 +132,8 @@ export class GroupChat implements YabaiChat<'group'> {
 
   async participantsUpdate(
     participants: string[],
-    action: ParticipantAction,
-  ): ReturnType<WASocket['groupParticipantsUpdate']> {
+    action: TransportParticipantAction,
+  ): ReturnType<RuntimeConnection['groupParticipantsUpdate']> {
     return await this._conn.groupParticipantsUpdate(this.id, participants, action)
   }
 

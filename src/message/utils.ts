@@ -1,30 +1,28 @@
-import type { proto, WAMessage, WASocket } from 'baileys'
+import type { MessageBody, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
 import { jidNormalizedUser } from '../transport/protocol.js'
 
 import { IdEntry, MessageObjectKeys, WithoutSenderKey } from '../types/index.js'
 
 export const getInnerMessage = <K extends MessageObjectKeys>(
-  message: proto.IMessage,
+  message: MessageBody,
   key: K,
 ): WithoutSenderKey | undefined => {
-  return (message?.[key] ?? undefined) as WithoutSenderKey | undefined
+  return message?.[key] ?? undefined
 }
 
-export const getMentions = (
-  innerMessage: Exclude<
-    ReturnType<typeof getInnerMessage>,
-    'ISenderKeyDistributionMessage'
-  >,
-): string[] => {
-  // @ts-ignore trust me bro (3)
-  return innerMessage?.contextInfo?.mentionedJid ?? []
-}
+export const getContextInfo = (innerMessage: ReturnType<typeof getInnerMessage>) =>
+  innerMessage && typeof innerMessage === 'object' && 'contextInfo' in innerMessage
+    ? innerMessage.contextInfo ?? undefined
+    : undefined
+
+export const getMentions = (innerMessage: ReturnType<typeof getInnerMessage>): string[] =>
+  getContextInfo(innerMessage)?.mentionedJid ?? []
 
 export const ensureReturnString = (str?: string | null): string => {
   return str ?? ''
 }
 
-export const parseSenderId = (msg: WAMessage, conn: WASocket): IdEntry => {
+export const parseSenderId = (msg: MessageEnvelope, conn: RuntimeConnection): IdEntry => {
   const key = msg.key ?? {}
 
   if (key.fromMe)
@@ -32,11 +30,11 @@ export const parseSenderId = (msg: WAMessage, conn: WASocket): IdEntry => {
       id: jidNormalizedUser(conn.user?.lid),
       pn: jidNormalizedUser(conn.user?.id),
     }
-  if (key.participant) return { id: key.participant, pn: key.participantAlt }
+  if (key.participant) return { id: key.participant, pn: key.participantAlt ?? undefined }
   if (msg.participant) return { id: msg.participant }
   return { id: key.remoteJid!, pn: key.remoteJidAlt ?? undefined }
 }
 
-export const parseChatId = (msg: WAMessage): IdEntry => {
-  return { pn: msg.key.remoteJidAlt, id: msg.key.remoteJid! }
+export const parseChatId = (msg: MessageEnvelope): IdEntry => {
+  return { pn: msg.key.remoteJidAlt ?? undefined, id: msg.key.remoteJid! }
 }

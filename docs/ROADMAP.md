@@ -28,11 +28,14 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.15.0 | [Events and conversations](CONVERSATION.md) (tagged) | Typed messaging events, isolated collectors, persistent workflows, memory and SQLite stores |
 | 1.15.1 | Conversation correction (verified baseline) | Align prompt assertion, test identity rejection and hydration failure in both engines, synchronize version metadata |
 | 1.16.0 | [Manifest and developer tooling](MANIFEST.md) | Introspection, help generation, CLI, project generator, minimal/standard/modular/monorepo starter templates |
-| 1.17.0 | [Transport boundary](TRANSPORT.md) (candidate, partial extraction) | Portable runtime and typed normalized adapter, native compatibility, conformance; neutral core declarations and real adapters remain open |
+| 1.17.0 | [Transport boundary](TRANSPORT.md) (stable baseline) | Portable runtime and initial normalized WhatsApp adapter |
+| 1.17.1 | Core Independence (candidate) | Yabai-owned types, no Baileys declaration imports, core-only and independent consumer type gates |
+| 1.17.2 | Adapter Contract | Complete neutral WhatsApp response/media/group capabilities and remove remaining compatibility wire assumptions |
+| 1.17.3 | Adapter SDK | Baileys extraction, memory adapter, conformance and independent package installation |
 | 1.18.0 | Refinement and hardening (proposed) | Profile Trace/Prism, dependency audits, stress and real transport integration; finish deferred scheduler infrastructure |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
 
-Versions are milestones, not dates. Alternative transports require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.
+Versions are milestones, not dates. Yabai is WhatsApp-focused. Alternative WhatsApp libraries are future adapters after v2.0.0 and require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.
 
 ## Architecture direction
 
@@ -75,4 +78,4 @@ Dependencies point from application to commands/modules to services/repositories
 
 Start from the previous tagged source archive where available. Produce a candidate ZIP and Git patch, record the baseline and limitations, and verify runtime tests, type assertions, full build, relevant integration/security tests and benchmarks before tagging. Never mark a mock-only build as stable. Include a migration note for changed behavior. Branch names use `develop/X.Y.Z`, tags use `vX.Y.Z`, and stable source archives use `yabai-vX.Y.Z-stable.zip` from `git archive`.
 
-For 1.5.0 see [Lifecycle and authorization](LIFECYCLE.md). For 1.6.0 see [Scoped lifecycle and command groups](SCOPE.md). For 1.7.0 see [Macros](MACROS.md). For 1.8.0 see [Plugins](PLUGINS.md). For 1.9.0 see [Named models and advanced schemas](MODELS.md). For 1.14.0 see [Scheduler](SCHEDULER.md). Stable baseline supplied: 1.16.0. Current candidate: 1.17.0 Transport boundary; 237 runtime cases passed with dependency mocks and real SQLite; 12 portable cases also run without the Baileys mock. Fresh installed-dependency build, package smoke and audits remain release gates. Complete outstanding Transport work before Refinement (1.18.0).
+For 1.5.0 see [Lifecycle and authorization](LIFECYCLE.md). For 1.6.0 see [Scoped lifecycle and command groups](SCOPE.md). For 1.7.0 see [Macros](MACROS.md). For 1.8.0 see [Plugins](PLUGINS.md). For 1.9.0 see [Named models and advanced schemas](MODELS.md). For 1.14.0 see [Scheduler](SCHEDULER.md). Stable baseline supplied: 1.17.0. Current candidate: 1.17.1 Core Independence; 239 runtime cases passed with dependency mocks and real SQLite; 13 portable cases and the core declaration gate passed without Baileys. Independent strict consumer declaration check passed using emitted declarations and Node typings. Fresh installed-dependency build, package smoke and audits remain release gates. Complete 1.17.2 and 1.17.3 before Refinement (1.18.0).

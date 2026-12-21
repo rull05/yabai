@@ -61,3 +61,5 @@ export class TransportUnsupportedError extends Error {
         this.name = 'TransportUnsupportedError'
     }
 }
+
+export type * from './types.js'
