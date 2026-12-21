@@ -1,21 +1,18 @@
 import type { Boom } from '@hapi/boom'
 import { Readable } from 'node:stream'
-import { EventEmitter } from 'node:events'
 import makeWASocket, { DisconnectReason, downloadMediaMessage, getContentType, proto, type AnyMessageContent, jidNormalizedUser, normalizeMessageContent, type WAMessage, type WAMessageKey, type WASocket } from 'baileys'
-import NodeCache from '@cacheable/node-cache'
 import pino from 'pino'
 import { mediaContent, nativeMedia } from './normalized-media.js'
-import { buildAdapter, type Instance, type NativeAuthState } from './adapter.js'
-import type { GroupMetadata } from '../transport/types.js'
-import { TransportUnsupportedError } from '../transport/contract.js'
-import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from '../transport/contract.js'
+import { buildSocketConnection, type NativeAuthState, type NativePairingOptions } from './socket.js'
+import { TransportUnsupportedError } from 'yabai/transport'
+import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from 'yabai/transport'
 
 export interface BaileysTransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
     /** The expected identity of the already paired account. */
     readonly identity: TransportIdentity
     readonly startupTimeout?: number
-    readonly pairing?: Instance['config']['pairing']
+    readonly pairing?: NativePairingOptions
 }
 
 const user = /^\d+@(lid|s\.whatsapp\.net)$/
@@ -82,14 +79,6 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
     const timeout = options.startupTimeout ?? 120_000
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid Baileys startup timeout')
     const logger = pino()
-    const instance: Instance = Object.assign(new EventEmitter(), {
-        authState: options.auth,
-        config: { pairing: options.pairing },
-        caches: { groups: new NodeCache<GroupMetadata>() },
-        handle() {},
-        baileys: { connection: null, async connect() {}, async disconnect() {} },
-        logger,
-    })
     let ingress: TransportIngress | undefined
     let latest: WASocket | undefined
     let ready: WASocket | undefined
@@ -107,7 +96,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
         return mediaId
     }
 
-    const connection = buildAdapter(instance, createSocket, (socket, active) => {
+    function observeSocket(socket: WASocket, active: () => boolean): void {
         latest = socket
         const receiver = ingress
         const connected = () => active() && ready === socket ? ingress : undefined
@@ -160,10 +149,14 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
                 receiver.membership(event.id, event.action, participants)
             } else receiver.invalidateGroup(event.id)
         })
-    })
+    }
+
+    const connection = buildSocketConnection({
+        auth: options.auth, pairing: options.pairing, config: { logger }, observeSocket,
+    }, createSocket)
 
     function socket(): WASocket {
-        if (!ready || (ready as unknown) !== connection.connection) throw new Error('Baileys transport is not connected')
+        if (!ready || ready !== connection.connection) throw new Error('Baileys transport is not connected')
         return ready
     }
 
@@ -200,8 +193,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
                 await new Promise<void>((resolve, reject) => {
                     rejectStartup = reject
                     timer = setTimeout(() => reject(new Error('Baileys transport startup timed out')), timeout)
-                    void connection.connect(value => {
-                        const candidate = value as unknown as WASocket
+                    void connection.connect(candidate => {
                         const ids = new Set([canonical(candidate.user?.id), canonical(candidate.user?.lid)])
                         if (!ids.has(bot.id) || (bot.phone && !ids.has(bot.phone))) {
                             reject(new Error('Connected Baileys account does not match the expected identity'))
@@ -246,7 +238,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
             const result = await download(entry.raw, request.mode, {}, {
                 reuploadRequest: current.updateMediaMessage, logger: current.logger,
             })
-            if ((current as unknown) !== connection.connection) {
+            if (current !== connection.connection) {
                 if (result instanceof Readable) result.destroy()
                 throw new Error('Baileys connection changed during download')
             }

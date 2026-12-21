@@ -1,0 +1,21 @@
+{
+  "name": "@yabai-js/adapter-baileys",
+  "version": "1.17.6",
+  "description": "Normalized Baileys transport for Yabai applications",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/baileys/normalized.d.ts",
+      "default": "./dist/baileys/normalized.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "peerDependencies": {
+    "baileys": "^7.0.0-rc14",
+    "yabai": "^1.17.6"
+  },
+  "dependencies": {
+    "pino": "^9.14.0"
+  }
+}
