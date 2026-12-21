@@ -8,6 +8,7 @@
     "target": "es2022",
     "moduleResolution": "nodenext",
     "types": ["node"],
+    "paths": { "yabai/transport": ["./src/transport/contract.ts"] },
     // For nodejs:
     "lib": ["ESNext", "dom", "ESNext.Array"],
     // "types": ["node"],

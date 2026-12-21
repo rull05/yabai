@@ -1,6 +1,8 @@
-# Transport — Normalized Baileys (v1.17.5 development)
+# Transport — Standalone Baileys Adapter (v1.17.6 development)
 
 ## Status
+
+v1.17.6 builds the normalized adapter as a standalone [`@yabai-js/adapter-baileys` package](../packages/adapter-baileys/README.md). It uses only the public `yabai/transport` contract and Baileys, and does not load the legacy entry or its codec registration. Both the standalone and built-in factories use the same source. The package is tested by installing local tarballs; it has not been published to npm.
 
 The tagged v1.17.3 release adds the standalone [memory adapter](../packages/adapter-memory/README.md) and a [reusable transport conformance suite](../tests/conformance/transport.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. v1.17.4 began the native migration through an opt-in factory; live WhatsApp checks are still open.
 
@@ -73,7 +75,7 @@ The factory waits for the socket to open and verifies the configured identity ag
 
 This path normalizes text, mentions, button/list selections, incoming reactions and group snapshots. Text replies quote the original native message while it remains in the bounded, per-connection cache (1,024 entries). Missing quotes reject explicitly. v1.17.5 adds ordinary image, video, audio, sticker and document messages, with native upload and buffer/stream downloads. Wrapped view-once or expiring media is not exposed on this path. Media references are scoped to the original chat and message, and are invalidated on cache eviction or reconnect. The same cache backs edits, deletes, reactions, pins and forwarding; the adapter verifies the stored sender and uses the original native key. Unsupported media fields reject rather than being dropped (for example, audio captions). Inbound protocol edits, quoted-message hydration and interactive sends remain on the legacy path. Group moderation checks the per-participant status returned by Baileys; some changes can already have happened if the server reports a partial failure.
 
-Verification uses synthetic sockets through the public factory and core application. It exercises batching, reconnect, logout, startup failures, permission cache invalidation and shutdown, without credentials. This is not live WhatsApp verification or an independently published native adapter.
+Verification uses synthetic sockets through the public factory and core application. It exercises batching, reconnect, logout, startup failures, permission cache invalidation and shutdown, without credentials. This is not live WhatsApp verification. The standalone package is available through a local tarball; no npm release has been published.
 
 ## Capability matrix
 
@@ -144,6 +146,7 @@ npm run test:core
 npm test
 npm run benchmark:transport
 npm run test:transport-package
+npm run test:adapter-sdk
 npm run test:scaffold
 npm audit
 npm audit --omit=dev
@@ -157,8 +160,9 @@ npm audit --omit=dev
 2. **1.17.2 — Adapter Contract (tagged):** normalized media, interactive and message-operation contract; lazy optional legacy media conversion. The legacy facade remains for existing callers.
 3. **1.17.3 — Adapter SDK (tagged):** memory adapter, reusable conformance and independent consumer install.
 4. **1.17.4 — Normalized Baileys (tagged):** opt-in native text and group path over the adapter contract.
-5. **1.17.5 — Native media and message operations (in development):** media and cached native message operations on the normalized path. Native package extraction and controlled live verification remain open.
-6. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
+5. **1.17.5 — Native media and message operations (tagged):** media and cached native message operations on the normalized path.
+6. **1.17.6 — Standalone Baileys Adapter (in development):** separate package, public contract dependency, and clean-install verification. Controlled live verification remains open.
+7. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
 
 Alternative WhatsApp libraries (wwebjs, Whatsmeow, official Cloud API where suitable) are future adapter opportunities, not requirements before v2.0.0. No Telegram/Discord or universal messaging expansion is in scope. Do not claim production support for an adapter without its own conformance and integration evidence.
 

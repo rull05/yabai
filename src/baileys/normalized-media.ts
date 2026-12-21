@@ -1,5 +1,5 @@
 import { getContentType, type AnyMessageContent, type WAMessage } from 'baileys'
-import { TransportUnsupportedError, type TransportMedia, type TransportMediaSend } from '../transport/contract.js'
+import { TransportUnsupportedError, type TransportMedia, type TransportMediaSend } from 'yabai/transport'
 
 /** Only recognize supported, ordinary media; do not unwrap view-once content. */
 export function nativeMedia(raw: WAMessage) {

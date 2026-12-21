@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.17.5",
+  "version": "1.17.6",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -32,7 +32,8 @@
     "test:transport-package": "npm run build && node tests/transport-pack-smoke.mjs",
     "test:core": "tsc -p tsconfig.core.json && node tests/core-declarations.mjs",
     "build:adapter-memory": "tsc -p packages/adapter-memory/tsconfig.json",
-    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && node --test tests/adapter-sdk.test.mjs && node tests/adapter-sdk-pack-smoke.mjs"
+    "build:adapter-baileys": "tsc -p packages/adapter-baileys/tsconfig.json",
+    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && node --test tests/adapter-sdk.test.mjs tests/baileys-transport.test.mjs && node tests/adapter-sdk-pack-smoke.mjs"
   },
   "repository": {
     "type": "git",
