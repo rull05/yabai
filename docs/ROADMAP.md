@@ -35,7 +35,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.17.4 | [Normalized Baileys](TRANSPORT.md) (tagged) | Opt-in normalized text and group transport |
 | 1.17.5 | Native media and message operations (tagged) | Native media upload/download, mutations and forwarding |
 | 1.17.6 | [Standalone Baileys Adapter](TRANSPORT.md) (in development) | Installable native adapter package using the public transport contract; live verification pending |
-| 1.18.0 | Refinement and hardening (in development) | Profile Trace/Prism, dependency audits, stress and real transport integration; [queue deadlines](SCHEDULER.md#queue-deadlines-v1180) implemented; ingress backpressure pending |
+| 1.18.0 | Refinement: queue deadlines (tagged) | Profile Trace/Prism, dependency audits, stress and real transport integration; [Queue deadlines](SCHEDULER.md#queue-deadlines-v1180) |
+| 1.18.1 | Refinement: message ingress (in development) | [Opt-in pre-routing admission and normalized batch limits](SCHEDULER.md#message-ingress-v1181) |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
 
 Versions are milestones, not dates. Yabai is WhatsApp-focused. Alternative WhatsApp libraries are future adapters after v2.0.0 and require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.

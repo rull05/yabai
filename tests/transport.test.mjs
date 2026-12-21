@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { Command, Yabai, YabaiPlugin, t, TransportUnsupportedError, MemoryConversationStore } from 'yabai/core'
+import { Command, Yabai, YabaiPlugin, t, IngressBatchLimitError, TransportUnsupportedError, MemoryConversationStore } from 'yabai/core'
 
 const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }
@@ -267,5 +267,94 @@ test('unsupported and malformed capabilities fail before dispatch or mutation', 
         await f.ingress.receive(ping)
         assert.equal(executions, 1)
         assert.deepEqual(f.sent, [])
+    } finally { await f.app.stop() }
+})
+
+
+test('ingress sheds overload before metadata fetch or message listeners and reuses settled leases', async () => {
+    let release, fetches = 0, seen = 0
+    const held = new Promise(resolve => { release = resolve })
+    const f = fixture({ async groupMetadata(id) { fetches++; await held; return { ...f.metadata(), id } } })
+    const traces = []
+    f.app.ingress({ limit: 2 }).trace(t => t.on('message', span => traces.push(span)))
+        .onMessage(() => { seen++ }).register(new Command().name('ping').action('pong'))
+    await f.app.run()
+    try {
+        const admitted = ['123@g.us', '124@g.us'].map(id => f.ingress.receive(msg('!ping', alice, id)))
+        await tick()
+        assert.equal(fetches, 2)
+        await Promise.all(Array.from({ length: 32 }, (_, i) => f.ingress.receive(msg('!ping', alice, `9${i}@g.us`))))
+        assert.equal(fetches, 2)
+        assert.equal(seen, 0)
+        assert.deepEqual(f.app.getIngressStats(), { active: 2, admitted: 2, dropped: 32, oversizedBatches: 0, accepting: true })
+        assert.equal(traces.filter(span => span.detail === 'ingress-dropped' && span.status === 'skipped').length, 32)
+        assert.throws(() => f.app.ingress({ limit: 9 }), /busy/)
+        release()
+        await Promise.all(admitted)
+        await f.ingress.receive(msg('!ping', alice, '125@g.us'))
+        assert.equal(fetches, 3)
+        assert.equal(seen, 3)
+        assert.equal(f.app.getIngressStats().active, 0)
+        assert.deepEqual(f.sent.map(item => item.text), ['pong', 'pong', 'pong'])
+    } finally { release(); await f.app.stop() }
+})
+
+test('collector replies bypass full ingress, across individual and batched deliveries', async () => {
+    const f = fixture()
+    const seen = []
+    f.app.ingress({ limit: 1, maxBatchSize: 3 }).prism().scheduler({ limit: 1 })
+        .register(new Command().name('ask').requires('basic').action(async ({ conversation }) => {
+            seen.push(await conversation.waitFor({ timeout: 1000, filter: text => text === 'yes' }))
+        }))
+        .register(new Command().name('next').action(() => { seen.push('next') }))
+    await f.app.run()
+    try {
+        const held = f.ingress.receive(msg('!ask'))
+        await tick()
+        assert.equal(f.app.getIngressStats().active, 1)
+        await f.ingress.receive(msg('!next', bob))
+        await f.ingress.receive(msg('yes'))
+        await held
+        await f.ingress.receiveBatch([msg('!ask'), msg('!next', bob), msg('yes')])
+        assert.deepEqual(seen, ['yes', 'yes', 'next'])
+        assert.deepEqual(f.app.getIngressStats(), { active: 0, admitted: 3, dropped: 1, oversizedBatches: 0, accepting: true })
+        assert.deepEqual(await f.app.getManifest().then(m => m.ingress), { limit: 1, maxBatchSize: 3 })
+        const bad = { get id() { assert.fail('oversized batch should not normalize messages') } }
+        await assert.rejects(f.ingress.receiveBatch([bad, bad, bad, bad]), IngressBatchLimitError)
+        assert.equal(f.app.getIngressStats().oversizedBatches, 1)
+    } finally { await f.app.stop() }
+})
+
+test('standalone ingress drains unscheduled work and reopens only after stopping', async () => {
+    const f = fixture()
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    assert.throws(() => f.app.ingress({ limit: 0 }), RangeError)
+    f.app.ingress({ limit: 1 }).register(new Command().name('hold').action(async () => {
+        await assert.rejects(f.app.stop(), /own ingress dispatch/)
+        await held
+        return 'done'
+    }))
+    await f.app.run()
+    const active = f.ingress.receive(msg('!hold'))
+    await tick()
+    const stopping = f.app.stop()
+    try {
+        await tick()
+        assert.equal(f.app.getIngressStats().accepting, false)
+        assert.equal(f.stops, 0)
+        await f.ingress.receive(msg('!hold', bob))
+        assert.equal(f.app.getIngressStats().dropped, 1)
+    } finally {
+        release()
+        await Promise.all([active, stopping])
+    }
+    assert.equal(f.stops, 1)
+    assert.equal(f.app.getIngressStats().active, 0)
+    await f.app.run()
+    try {
+        assert.equal(f.app.getIngressStats().accepting, true)
+        await f.ingress.receive(msg('!hold'))
+        assert.deepEqual(f.sent.map(record => record.text), ['done', 'done'])
     } finally { await f.app.stop() }
 })

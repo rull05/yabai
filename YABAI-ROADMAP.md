@@ -9,8 +9,8 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Latest repository tag | v1.17.6 — Standalone Baileys Adapter |
-| Current development milestone | v1.18.0 — Refinement |
+| Latest repository tag | v1.18.0 — Scheduler Queue Deadlines |
+| Current development milestone | v1.18.1 — Message Ingress |
 | Next feature milestone | v2.0.0 — YabaiJS |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
@@ -477,9 +477,9 @@ This is a logical package proposal, not a requirement to publish every internal 
 
 **Goal:** stabilize performance, correctness, security and operational quality before freezing the v2 public API.
 
-**Baseline:** tagged v1.17.6 Standalone Baileys Adapter. **Branch:** `develop/1.18.0`.
+**Baseline:** tagged v1.18.0 Scheduler Queue Deadlines. **Branch:** `develop/1.18.1`.
 
-**Checkpoint:** R-05 now includes independently bounded queue wait deadlines. Ingress backpressure and the remaining Refinement work are still open.
+**Checkpoint:** R-05 now includes independently bounded queue wait deadlines. v1.18.1 adds a pre-routing ingress limit and normalized batch size guard. Transport-side buffering and the remaining Refinement work are still open.
 
 ### 10.1 Work packages
 

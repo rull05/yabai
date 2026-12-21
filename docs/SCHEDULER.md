@@ -1,6 +1,6 @@
 # Scheduler
 
-Scheduler is an opt-in, in-process admission engine for matched command executions. It is independent of dynamic/compiled execution, and works with Prism, macros and application plugins. It does not schedule the transport, raw message events or standalone hears hooks. Context hydration and matching precede admission; this release is not an ingress rate limiter.
+Scheduler is an opt-in, in-process admission engine for matched command executions. To also bound pre-admission message work, enable the separate ingress gate below. It is independent of dynamic/compiled execution, and works with Prism, macros and application plugins. It does not schedule the transport, raw message events or standalone hears hooks. Context hydration and matching precede admission; scheduler settings alone are not an ingress rate limiter.
 
 ```ts
 const download = new Command()
@@ -46,6 +46,16 @@ The timer starts only when a ticket joins the queue. An expired ticket frees que
 
 During drain shutdown, queued work may still expire. Cancel shutdown drops remaining queued work as cancelled instead. `queueTimedOut` counts expiries separately from overload rejections and execution timeouts. The queue trace span is skipped with detail `queue-timeout`.
 
+## Message ingress (v1.18.1)
+
+Use `app.ingress({ limit: 32, maxBatchSize: 128 })` to bound work before routing and group metadata fetches. Both options default to 128; accepted values are integers from 1 to 10,000. Without `app.ingress()`, existing dispatch behavior is unchanged.
+
+- The gate has no waiting queue. An ordinary message that arrives while it is full is skipped without routing, metadata fetches, or a `message` event. A slot stays occupied until that message's dispatch settles, including any scheduler wait, handlers, responses and finalizers. The gate limits concurrent **messages**, not the number of matching commands inside each message.
+- Matching conversation answers bypass admission, including answers later in an accepted transport batch. Nonmatching answers are ordinary messages. Raw reaction and group events and detached listener work are outside the limit.
+- The normalized `receiveBatch()` rejects an oversized batch with `IngressBatchLimitError` **before** normalizing or processing any message. This includes potential collector answers in that batch. Adapters can send smaller batches or use `receive()`. This guard does not bound batches already buffered by a transport or limit batch sizes in the legacy adapter.
+- Explicit shutdown closes ingress, drains admitted dispatches, and reopens the gate on the next run. It does not forcibly interrupt handlers or a hung metadata fetch.
+- `app.getIngressStats()` returns `active`, `admitted`, `dropped`, `oversizedBatches`, and `accepting`. Counters are cumulative per app, separate from scheduler counters. Trace marks shed messages skipped with detail `ingress-dropped`.
+
 ## Shutdown and observability
 
 `shutdown: 'drain'` (default) closes admission and drains already queued and active scheduled executions. `shutdown: 'cancel'` drops queued work, requests cancellation of active executions and waits for settlement/finalizers. Managed applications also drain their existing admitted message dispatches before transport disconnect and plugin teardown. Standalone applications only get scheduler draining for scheduled work. `run()` reopens an idle closed scheduler; lifecycle reentry from scheduled callbacks is rejected to prevent self-deadlock. Shutdown is cooperative and has no forced deadline.
@@ -60,4 +70,4 @@ Synthetic Node 22.16.0 sequential benchmark (alternating execution order, median
 
 ## Follow-up
 
-Priority scheduling, retry/idempotency policies, distributed rate-limit storage, atomic shared-state helpers and transport ingress backpressure remain follow-up work. The previous release's dependency audit findings remain untriaged without an advisory-level audit report. Keep Trace and Prism performance profiling on the hardening roadmap; do not defer exploitable critical dependency vulnerabilities.
+Priority scheduling, retry/idempotency policies, distributed rate-limit storage, atomic shared-state helpers and transport-side buffering/control remain follow-up work. The previous release's dependency audit findings remain untriaged without an advisory-level audit report. Keep Trace and Prism performance profiling on the hardening roadmap; do not defer exploitable critical dependency vulnerabilities.

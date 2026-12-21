@@ -1,3 +1,4 @@
+export type { IngressOptions, IngressStats } from './yabai/ingress.js'
 export { scaffoldProject, PROJECT_TEMPLATES } from './scaffold.js'
 export type { ProjectTemplate, ScaffoldOptions } from './scaffold.js'
 export { MANIFEST_VERSION, FRAMEWORK_VERSION, generateHelp } from './manifest.js'

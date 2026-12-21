@@ -300,6 +300,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
                 },
                 async receiveBatch(messages: readonly TransportMessage[]) {
                     if (!active()) return
+                    app.checkIngressBatch(messages.length)
                     const batch = messages.map(message => wire(message, token))
                     const consumed = new Set<number>()
                     let index = 0
