@@ -1,6 +1,8 @@
-# Transport — Adapter Contract (v1.17.2 candidate)
+# Transport — Adapter SDK (v1.17.3 development)
 
 ## Status
+
+The v1.17.3 development branch adds the standalone [memory adapter](../packages/adapter-memory/README.md) and a [reusable transport conformance suite](../tests/conformance/transport.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. Native Baileys migration onto this contract and live WhatsApp checks are still open.
 
 v1.17.2 adds normalized quotes, mentions, media and selections. Optional operations cover media upload and download, button/list sends, message mutations and forwarding. Text-only adapters need no changes. Normalized content is read from its own envelope rather than through the legacy Baileys codec; existing native callers retain their compatibility path. Native adapter extraction and live verification belong to v1.17.3.
 
@@ -127,8 +129,8 @@ npm audit --omit=dev
 ## Remaining Transport gates
 
 1. **1.17.1 — Core Independence:** tagged on the repository; owned compatibility types and neutral declaration closure.
-2. **1.17.2 — Adapter Contract (candidate):** normalized media, interactive and message-operation contract; lazy optional legacy media conversion. The legacy facade remains for existing callers.
-3. **1.17.3 — Adapter SDK:** migrate Baileys onto the same contract, establish package boundaries, ship an in-memory test adapter and conformance suite, and validate controlled live native authentication, send/receive, metadata, logout, reconnect and shutdown. Verify independent installed consumer builds.
+2. **1.17.2 — Adapter Contract (tagged):** normalized media, interactive and message-operation contract; lazy optional legacy media conversion. The legacy facade remains for existing callers.
+3. **1.17.3 — Adapter SDK (in development):** memory adapter, reusable conformance and independent consumer install implemented. Migrate Baileys onto the same contract and validate controlled live native authentication, send/receive, metadata, logout, reconnect and shutdown before claiming live support for the new boundary.
 4. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
 
 Alternative WhatsApp libraries (wwebjs, Whatsmeow, official Cloud API where suitable) are future adapter opportunities, not requirements before v2.0.0. No Telegram/Discord or universal messaging expansion is in scope. Do not claim production support for an adapter without its own conformance and integration evidence.
