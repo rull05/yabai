@@ -1,4 +1,4 @@
-import { GroupParticipant as BaileysGroupParticipant } from 'baileys'
+import type { GroupParticipant as BaileysGroupParticipant } from 'baileys'
 
 import type { Yabai } from '../index.js'
 import {

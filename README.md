@@ -290,3 +290,7 @@ console.log(await app.getHelp({ scope: 'group' }))
 ```
 
 Use `yabai manifest --app dist/app.js`, `yabai inspect --input manifest.json`, `yabai doctor`, `yabai help`, `yabai benchmark` and `yabai init my-bot --template modular` after building/installing the package. See [Manifest and developer tooling](docs/MANIFEST.md) for trusted inspection boundaries, four project templates, local tarball usage and release gates. The standalone `create-yabai` initializer source is not yet published.
+
+## Transport boundary (v1.17.0)
+
+Existing native Baileys applications continue using `import { Yabai } from 'yabai'` and `new Yabai({ auth })`. For a normalized adapter, use `import { Yabai, type TransportAdapter } from 'yabai/core'` and `new Yabai({ transport: adapter })`. The portable entry runs the shared command engines without Baileys at runtime. The `yabai/transport` contract is independent of Baileys types; the core compatibility context declarations still require Baileys types for full TypeScript checking. The normalized bridge supports text, collectors, reactions and optional group capabilities. Media normalization, complete neutral declarations and real alternative adapters remain follow-up work. See [Transport boundary](docs/TRANSPORT.md) for the adapter example, security assumptions, capability matrix and release gates.

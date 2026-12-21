@@ -2,23 +2,11 @@ import { captureSource, copySource } from './conversation-source.js'
 import { traceSpan, traceDetail } from '../trace.js'
 import { Transform } from 'node:stream'
 
-import {
-  AnyMessageContent,
-  areJidsSameUser,
-  downloadMediaMessage,
-  generateMessageIDV2,
-  getContentType,
-  isJidGroup,
-  isLidUser,
-  MessageRelayOptions,
-  MiscMessageGenerationOptions,
-  normalizeMessageContent,
-  proto,
-  WAMessage,
-  WASocket,
-} from 'baileys'
+import type { AnyMessageContent, MessageRelayOptions, MiscMessageGenerationOptions, proto, WAMessage, WASocket } from 'baileys'
+import { areJidsSameUser, downloadMediaMessage, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
 
-import { DOWNLOADABLE_MESSAGE, Yabai } from '../index.js'
+import { DOWNLOADABLE_MESSAGE } from '../constants.js'
+import type { Yabai } from '../yabai/yabai.js'
 import {
   AnyYabaiMessage,
   IdEntry,
@@ -31,6 +19,7 @@ import {
 } from '../types/index.js'
 import { parseMention } from '../utils/index.js'
 
+import { TransportUnsupportedError } from '../transport/contract.js'
 import { ContextUnavailableError } from '../command/prism.js'
 import { GroupChat } from '../chat/group-chat.js'
 import { PrivateChat } from '../chat/private-chat.js'
@@ -245,7 +234,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   async pin(time: 86400 | 604800 | 2592000) {
     return await this.send({
       pin: this.webMessage.key,
-      type: proto.PinInChat.Type.PIN_FOR_ALL,
+      type: pinTypes.PIN_FOR_ALL,
       time,
     })
   }
@@ -253,7 +242,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   async unpin() {
     return await this.send({
       pin: this.webMessage.key,
-      type: proto.PinInChat.Type.UNPIN_FOR_ALL,
+      type: pinTypes.UNPIN_FOR_ALL,
     })
   }
 
@@ -264,6 +253,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   async download<Type extends DownloadType = 'buffer'>(
     type?: Type,
   ): Promise<DownloadResult<Type>> {
+    if (this._yabai.transportInfo) throw new TransportUnsupportedError('media download')
     const t = (type ?? 'buffer') as DownloadType
 
     if (t === 'stream') {
@@ -314,6 +304,12 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       return sent
     })
     const deferred = deferredGroups.get(this)
+    // A normalized moderation operation may have invalidated the group cache
+    // before sending its response. The delivery has already happened; do not
+    // require a second metadata request merely to return the sent message.
+    if (this._yabai.transportInfo && isJidGroup(waMessage.key.remoteJid!) && !this._yabai.caches.groups.has(waMessage.key.remoteJid!)) {
+      return YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, jid => this._yabai.ensureTransportGroup(jid, this._conn))
+    }
     return deferred ? YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, deferred.load) : YabaiMessage.create(this._yabai, waMessage, this._conn)
   }
 

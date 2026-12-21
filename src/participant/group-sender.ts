@@ -1,7 +1,8 @@
 import assert from 'node:assert'
 import { format } from 'node:util'
 
-import { jidDecode, WAMessage } from 'baileys'
+import type { WAMessage } from 'baileys'
+import { jidDecode } from '../transport/protocol.js'
 
 import type { Yabai } from '../index.js'
 
@@ -25,7 +26,16 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
     pushName?: string,
   ) {
   
-    const participant = chat.findParticipant(id) ?? (pn ? chat.findParticipant(pn) : undefined)
+    const primary = chat.findParticipant(id)
+    const alternate = pn && (!primary || yabai.transportInfo) ? chat.findParticipant(pn) : undefined
+    const participant = primary ?? alternate
+    if (yabai.transportInfo && participant) {
+      if ((primary && alternate && primary !== alternate) ||
+          (id.endsWith('@lid') && participant.id.endsWith('@lid') && id !== participant.id) ||
+          (pn && pn !== id && participant.pn && pn !== participant.pn)) {
+        throw new Error('Conflicting transport participant identities')
+      }
+    }
     assert(
       participant,
       `Participant not found: ${format({ id, pn })} on ${format(chat.participants())}`,

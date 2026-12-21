@@ -1,5 +1,5 @@
 import { isCancelled } from '../scheduler.js'
-import { AnyMessageContent } from 'baileys'
+import type { AnyMessageContent } from 'baileys'
 import axios from 'axios'
 import { fileTypeFromBuffer } from 'file-type'
 

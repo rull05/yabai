@@ -1,13 +1,14 @@
 import { describeCommands, generateHelp, MANIFEST_VERSION, FRAMEWORK_VERSION, type ApplicationManifest, type HelpOptions } from '../manifest.js'
 import type { ConversationStore } from '../conversation-store.js'
-import { notifyCollectorReady } from '../baileys/batch.js'
+import { notifyCollectorReady } from '../transport/batch.js'
 import { conversations } from '../conversation.js'
 import { ensureScheduler, getScheduler, type SchedulerOptions, type SchedulerStats } from '../scheduler.js'
 import { EventEmitter } from 'node:events'
 import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
 
 import NodeCache from '@cacheable/node-cache'
-import { WAMessage, WASocket, isJidGroup, isJidStatusBroadcast } from 'baileys'
+import type { WAMessage, WASocket } from 'baileys'
+import { isJidGroup, isJidStatusBroadcast } from '../transport/protocol.js'
 import P from 'pino'
 
 import {
@@ -32,7 +33,9 @@ import { mergeDeep } from '../utils/index.js'
 import { Command } from '../command/command.js'
 import type { ContextMode } from '../command/prism.js'
 import type { ExecutionMode } from '../command/compiler.js'
-import { buildAdapter } from '../baileys/adapter.js'
+import { legacyAdapter } from '../transport/legacy.js'
+import { createTransportBridge } from '../transport/bridge.js'
+import { TransportUnsupportedError, type TransportAdapter, type TransportInfo } from '../transport/contract.js'
 import { EMPTY_STRING } from '../constants.js'
 import { YabaiMessage, prepareGroupContext, readMessageEnvelope } from '../message/message.js'
 
@@ -58,7 +61,12 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public logger: Logger
   public caches: YabaiCache
   public readonly baileys: BaileysConnection
-  public readonly authState: MaybePromise<AuthState>
+  readonly #authState?: MaybePromise<AuthState>
+  public readonly transportInfo?: TransportInfo
+  get authState(): MaybePromise<AuthState> {
+    if (this.#authState === undefined) throw new TransportUnsupportedError('Baileys authentication')
+    return this.#authState
+  }
 
   #trace?: TraceEngine
   #schedulerStopping?: Promise<void>
@@ -67,17 +75,27 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
-  constructor(config: { auth: MaybePromise<AuthState>, baileys?: (inst: Yabai<any, any>) => BaileysConnection } ) {
+  constructor(config: { auth: MaybePromise<AuthState>; baileys?: (inst: Yabai<any, any>) => BaileysConnection; transport?: never } | { transport: TransportAdapter; auth?: never; baileys?: never }) {
     super()
-    this.authState = config.auth
+    if (config.transport && (config.auth !== undefined || config.baileys !== undefined)) throw new TypeError('Choose either transport or native authentication')
+    this.#authState = config.auth
     this.config = { prefix: EMPTY_STRING }
     this.logger = P({ level: 'info' })
     this.caches = {
-      groups: new NodeCache({ stdTTL: 0, useClones: false }),
+      groups: config.transport ? new Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>() : new NodeCache({ stdTTL: 0, useClones: false }),
     }
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
-    this.baileys = config.baileys ? config.baileys(this) : buildAdapter(this)
+    if (config.transport) {
+      const groups = this.caches.groups as Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>
+      const bridge = createTransportBridge(this, config.transport, jid => {
+        this.#groupMetadataResolver.invalidate(jid)
+        if (jid === undefined) groups.clear()
+        else groups.delete(jid)
+      })
+      this.baileys = bridge.connection
+      this.transportInfo = bridge.info
+    } else this.baileys = config.baileys ? config.baileys(this) : legacyAdapter(this)
   }
 
   /** Configure once before the first workflow. Use a stable, app-specific namespace. */
@@ -167,7 +185,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return Object.freeze({
       manifestVersion: MANIFEST_VERSION, frameworkVersion: FRAMEWORK_VERSION,
       application: this.#application ? 'managed' : 'standalone', executionMode: this.executionMode, contextMode: this.contextMode,
-      ...(scheduler ? { scheduler } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
+      ...(scheduler ? { scheduler } : {}), ...(this.transportInfo ? { transport: this.transportInfo } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
       models: Object.freeze(root?.models ?? []), macros: Object.freeze(root?.macros ?? []),
       commands: describeCommands([...this.commands].filter(([, entry]) => !this.#application || this.#application.owns(entry.cmd, true)).map(([name, entry]) => [name, entry.cmd] as const), this.config.prefix),
     })
@@ -240,10 +258,16 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return this
   }
 
+  /** @internal Outgoing normalized group messages may need to hydrate after cache invalidation. */
+  ensureTransportGroup(jid: string, conn: WASocket): Promise<void> {
+    return this.#groupMetadataResolver.ensureCached(jid, conn, this.caches)
+  }
+
   /** @internal Prevent managed dispatch and redirects from escaping the policy tree. */
   isCommandAllowed(command: AnyCommand): boolean { return !this.#application || this.#application.allowsExecution(command) }
 
   usePairing(opt: PairingOptions): this {
+    if (this.transportInfo) throw new TransportUnsupportedError('Baileys pairing')
     this.config.pairing = opt
     return this
   }
@@ -259,6 +283,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   useCaches(caches: YabaiCache): this {
+    if (this.transportInfo) throw new TransportUnsupportedError('custom metadata cache')
     this.caches = mergeDeep(this.caches, caches)
     return this
   }
