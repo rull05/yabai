@@ -1,23 +1,26 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { performance } from 'node:perf_hooks'
 import type { AnyYabaiContext } from './types/index.js'
-import { traceSpan, traceStatus } from './trace.js'
+import { traceDetail, traceSpan, traceStatus } from './trace.js'
 import { ExecutionError } from './command/control.js'
 
 export type ConcurrencyScope = 'global' | 'chat' | 'sender'
-export type ConcurrencyOptions = { limit: number; scope: ConcurrencyScope; strategy?: 'queue' | 'reject'; maxQueue?: number }
-export type SchedulerOptions = { limit?: number; maxQueue?: number; shutdown?: 'drain' | 'cancel' }
-export type SchedulerStats = Readonly<{ active: number; queued: number; admitted: number; rejected: number; cancelled: number; timedOut: number; accepting: boolean }>
-export type ConcurrencyPolicy = Readonly<Required<ConcurrencyOptions>>
+export type ConcurrencyOptions = { limit: number; scope: ConcurrencyScope; strategy?: 'queue' | 'reject'; maxQueue?: number; queueTimeout?: number }
+export type SchedulerOptions = { limit?: number; maxQueue?: number; shutdown?: 'drain' | 'cancel'; queueTimeout?: number }
+export type SchedulerStats = Readonly<{ active: number; queued: number; admitted: number; rejected: number; cancelled: number; timedOut: number; queueTimedOut: number; accepting: boolean }>
+type WithOptionalQueueTimeout<T> = Readonly<Required<Omit<T, 'queueTimeout'>> & { queueTimeout?: number }>
+export type ConcurrencyPolicy = WithOptionalQueueTimeout<ConcurrencyOptions>
+export type SchedulerConfiguration = WithOptionalQueueTimeout<SchedulerOptions>
 const MAX_TIMER = 2_147_483_647
 function integer(value: number, min: number, max: number): number {
     if (!Number.isSafeInteger(value) || value < min || value > max) throw new RangeError('Invalid scheduler limit')
     return value
 }
 export function createConcurrencyPolicy(options: ConcurrencyOptions): ConcurrencyPolicy {
-    const { limit, scope, strategy = 'queue', maxQueue = 100 } = options
+    const { limit, scope, strategy = 'queue', maxQueue = 100, queueTimeout } = options
     if (!['global', 'chat', 'sender'].includes(scope) || !['queue', 'reject'].includes(strategy)) throw new TypeError('Invalid concurrency policy')
-    return Object.freeze({ limit: integer(limit, 1, 10_000), scope, strategy, maxQueue: integer(maxQueue, 0, 10_000) })
+    return Object.freeze({ limit: integer(limit, 1, 10_000), scope, strategy, maxQueue: integer(maxQueue, 0, 10_000),
+        ...(queueTimeout === undefined ? {} : { queueTimeout: validateTimeout(queueTimeout) }) })
 }
 export function validateTimeout(ms: number): number { return integer(ms, 1, MAX_TIMER) }
 const signals = new WeakMap<object, AbortSignal>()
@@ -38,7 +41,8 @@ export function cancellationReason(context: object, error: unknown): unknown {
 }
 
 type Key = { policy: ConcurrencyPolicy; identity: string }
-type Ticket = { keys: Key[]; controller: AbortController; granted: (ok: boolean) => void; detach: () => void }
+type Admission = 'admitted' | 'skipped' | 'queue-timeout'
+type Ticket = { keys: Key[]; controller: AbortController; granted: (result: Admission) => void; detach: () => void; expiresAt?: number }
 type Marker = { scheduler: Scheduler; signal: AbortSignal; active: boolean; parent?: Marker }
 const current = new AsyncLocalStorage<Marker>()
 const schedulers = new WeakMap<object, Scheduler>()
@@ -67,6 +71,9 @@ function keysFor(policies: readonly ConcurrencyPolicy[], ctx: AnyYabaiContext): 
 export class Scheduler {
     #limit = 256
     #maxQueue = 1024
+    #queueTimeout?: number
+    #queueTimer?: ReturnType<typeof setTimeout>
+    #nextExpiry = Infinity
     #enabled = false
     #shutdown: 'drain' | 'cancel' = 'drain'
     #accepting = true
@@ -77,16 +84,21 @@ export class Scheduler {
     #rejected = 0
     #cancelled = 0
     #timedOut = 0
+    #queueTimedOut = 0
     #drainers: (() => void)[] = []
     get enabled(): boolean { return this.#enabled }
-    get configuration(): Readonly<Required<SchedulerOptions>> | undefined { return this.#enabled ? Object.freeze({ limit: this.#limit, maxQueue: this.#maxQueue, shutdown: this.#shutdown }) : undefined }
+    get configuration(): SchedulerConfiguration | undefined {
+        return this.#enabled ? Object.freeze({ limit: this.#limit, maxQueue: this.#maxQueue, shutdown: this.#shutdown,
+            ...(this.#queueTimeout === undefined ? {} : { queueTimeout: this.#queueTimeout }) }) : undefined
+    }
     get accepting(): boolean { return this.#accepting }
-    get stats(): SchedulerStats { return Object.freeze({ active: this.#active.size, queued: this.#queue.length, admitted: this.#admitted, rejected: this.#rejected, cancelled: this.#cancelled, timedOut: this.#timedOut, accepting: this.#accepting }) }
+    get stats(): SchedulerStats { return Object.freeze({ active: this.#active.size, queued: this.#queue.length, admitted: this.#admitted, rejected: this.#rejected, cancelled: this.#cancelled, timedOut: this.#timedOut, queueTimedOut: this.#queueTimedOut, accepting: this.#accepting }) }
     configure(options: SchedulerOptions): void {
         if (this.#active.size || this.#queue.length || !this.#accepting) throw new ExecutionError('INVALID_POLICY', 'Cannot configure a busy or closed scheduler')
-        const { limit = 256, maxQueue = 1024, shutdown = 'drain' } = options
+        const { limit = 256, maxQueue = 1024, shutdown = 'drain', queueTimeout } = options
         if (shutdown !== 'drain' && shutdown !== 'cancel') throw new TypeError('Invalid scheduler shutdown mode')
         const nextLimit = integer(limit, 1, 10_000), nextQueue = integer(maxQueue, 0, 10_000)
+        this.#queueTimeout = queueTimeout === undefined ? undefined : validateTimeout(queueTimeout)
         this.#limit = nextLimit; this.#maxQueue = nextQueue; this.#shutdown = shutdown; this.#enabled = true
     }
     assertExternal(): void {
@@ -106,7 +118,7 @@ export class Scheduler {
         this.#accepting = false
         if (this.#shutdown === 'cancel') {
             for (const ticket of this.#queue.splice(0)) {
-                this.#cancelled++; ticket.detach(); ticket.granted(false)
+                this.#cancelled++; ticket.detach(); ticket.granted('skipped')
             }
             for (const ticket of this.#active) {
                 if (!ticket.controller.signal.aborted) { this.#cancelled++; ticket.controller.abort(new ExecutionError('EXECUTION_CANCELLED', 'Scheduler is shutting down')) }
@@ -126,7 +138,7 @@ export class Scheduler {
             if (!counts) this.#counts.set(key.policy, counts = new Map())
             counts.set(key.identity, this.count(key) + 1)
         }
-        this.#active.add(ticket); this.#admitted++; ticket.granted(true)
+        this.#active.add(ticket); this.#admitted++; ticket.granted('admitted')
     }
     private release(ticket: Ticket): void {
         ticket.detach()
@@ -138,13 +150,59 @@ export class Scheduler {
         }
         this.pump()
     }
+    private setQueueTimer(at: number): void {
+        if (this.#queueTimer !== undefined) clearTimeout(this.#queueTimer)
+        this.#nextExpiry = at
+        this.#queueTimer = at === Infinity ? undefined : setTimeout(() => {
+            this.#queueTimer = undefined
+            this.pump()
+        }, Math.max(1, Math.ceil(at - performance.now())))
+    }
+
+    private expireWaiting(): void {
+        if (this.#nextExpiry === Infinity) return
+        const now = performance.now()
+        if (now < this.#nextExpiry) {
+            // Timers can wake before the monotonic deadline due to rounding.
+            if (this.#queueTimer === undefined) this.setQueueTimer(this.#nextExpiry)
+            return
+        }
+        let next = Infinity
+        this.#queue = this.#queue.filter(ticket => {
+            const deadline = ticket.expiresAt ?? Infinity
+            if (deadline > now) {
+                next = Math.min(next, deadline)
+                return true
+            }
+            this.expireTicket(ticket)
+            return false
+        })
+        this.setQueueTimer(next)
+    }
+
+    private expireTicket(ticket: Ticket): void {
+        this.#queueTimedOut++
+        ticket.detach()
+        ticket.granted('queue-timeout')
+    }
+
     private pump(): void {
+        this.expireWaiting()
         // Preserve FIFO among conflicting identities; independent identities may proceed.
         const blocked: Ticket[] = []
+        let removedEarliest = false
         for (let i = 0; i < this.#queue.length && this.#active.size < this.#limit;) {
             const ticket = this.#queue[i]
             if (!this.available(ticket.keys) || blocked.some(earlier => overlaps(earlier.keys, ticket.keys))) { blocked.push(ticket); i++; continue }
-            this.#queue.splice(i, 1); this.admit(ticket)
+            this.#queue.splice(i, 1)
+            if (ticket.expiresAt === this.#nextExpiry) removedEarliest = true
+            if (ticket.expiresAt !== undefined && performance.now() >= ticket.expiresAt) this.expireTicket(ticket)
+            else this.admit(ticket)
+        }
+        if (removedEarliest || (!this.#queue.length && this.#nextExpiry !== Infinity)) {
+            let next = Infinity
+            for (const ticket of this.#queue) next = Math.min(next, ticket.expiresAt ?? Infinity)
+            this.setQueueTimer(next)
         }
         if (!this.#active.size && !this.#queue.length) for (const resolve of this.#drainers.splice(0)) resolve()
     }
@@ -154,22 +212,34 @@ export class Scheduler {
         let ancestor = parent
         while (ancestor && ancestor.scheduler !== this) ancestor = ancestor.parent
         if (!this.#accepting || (ancestor && (!ancestor.active || ancestor.signal.aborted))) { this.#rejected++; traceStatus('skipped'); return }
+        // Free expired queue capacity even if the timer's callback has not run.
+        if (this.#nextExpiry !== Infinity && performance.now() >= this.#nextExpiry) this.pump()
         const keys = keysFor(policies, context)
         const controller = new AbortController()
         const propagate = () => controller.abort(ancestor!.signal.reason)
         let ticket!: Ticket
-        const ready = traceSpan('queue', () => new Promise<boolean>(resolve => {
+        const ready = traceSpan('queue', () => new Promise<Admission>(resolve => {
             ticket = { keys, controller, granted: resolve, detach: () => ancestor?.signal.removeEventListener('abort', propagate) }
             const ahead = this.#queue.some(waiting => overlaps(waiting.keys, keys))
             if (this.available(keys) && !ahead && (this.#active.size < this.#limit)) {
                 ancestor?.signal.addEventListener('abort', propagate, { once: true }); this.admit(ticket); return
             }
             if (ancestor || this.#queue.length >= this.#maxQueue || keys.some(key => key.policy.strategy === 'reject' || this.#queue.filter(waiting => overlaps(waiting.keys, [key])).length >= key.policy.maxQueue)) {
-                this.#rejected++; resolve(false); return
+                this.#rejected++; resolve('skipped'); return
+            }
+            let wait = this.#queueTimeout ?? Infinity
+            for (const policy of policies) wait = Math.min(wait, policy.queueTimeout ?? Infinity)
+            if (wait !== Infinity) {
+                ticket.expiresAt = performance.now() + wait
+                if (ticket.expiresAt < this.#nextExpiry) this.setQueueTimer(ticket.expiresAt)
             }
             this.#queue.push(ticket)
-        }).then(ok => { if (!ok) traceStatus('skipped'); return ok }))
-        if (!await ready) { traceStatus('skipped'); return }
+        }).then(result => {
+            if (result !== 'admitted') traceStatus('skipped')
+            if (result === 'queue-timeout') traceDetail(result)
+            return result
+        }))
+        if (await ready !== 'admitted') { traceStatus('skipped'); return }
         const marker: Marker = { scheduler: this, signal: controller.signal, active: true, parent }
         signals.set(context, controller.signal)
         let timer: ReturnType<typeof setTimeout> | undefined

@@ -5,7 +5,7 @@ import type { ExecutionStage } from './command/control.js'
 
 export type TraceStage = ExecutionStage | 'conversation' | 'queue' | 'message' | 'routing' | 'candidate' | 'match' | 'hears' | 'command' | 'context' | 'metadata' | 'compiler' | 'response' | 'send' | 'error' | 'finalize' | 'prepareApplication' | 'startApplication' | 'stopApplication' | 'pluginResolve' | 'pluginStart' | 'pluginStop' | 'transportConnect' | 'transportDisconnect'
 export type TraceStatus = 'ok' | 'error' | 'stopped' | 'skipped'
-export type TraceDetail = 'hit' | 'miss' | 'shared' | 'cooldown' | 'fetch' | 'basic' | 'full' | 'eager' | 'prism' | 'dynamic' | 'compiled' | 'unmatched' | 'ignored'
+export type TraceDetail = 'hit' | 'miss' | 'shared' | 'cooldown' | 'fetch' | 'basic' | 'full' | 'eager' | 'prism' | 'dynamic' | 'compiled' | 'unmatched' | 'ignored' | 'queue-timeout'
 export type TraceEvent = Readonly<{
     traceId: string
     spanId: string

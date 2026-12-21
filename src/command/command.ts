@@ -1310,7 +1310,7 @@ export class Command<
         }
         const guards = new Set(ancestors.flatMap(command => command.earlyGuards)).size
         const rateLimits = [...new Set(ancestors.flatMap(command => command.ratePolicies))].map(({ duration, limit, scope, maxKeys }) => Object.freeze({ duration, limit, scope, maxKeys }))
-        const concurrency = [...new Set(ancestors.flatMap(command => command.#concurrencyPolicies))].map(({ limit, scope, strategy, maxQueue }) => Object.freeze({ limit, scope, strategy, maxQueue }))
+        const concurrency = [...new Set(ancestors.flatMap(command => command.#concurrencyPolicies))]
         const timeout = Math.min(Infinity, ...ancestors.map(command => command.#timeout ?? Infinity))
         const stages: ExecutionStage[] = []
         if (guards) stages.push('guard')
