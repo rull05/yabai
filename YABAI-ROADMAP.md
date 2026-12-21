@@ -9,9 +9,9 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Latest repository tag | v1.17.1 — Core Independence |
-| Current development candidate | v1.17.2 — Adapter Contract |
-| Next feature milestone | v1.17.3 Adapter SDK, then v1.18.0 Refinement |
+| Latest repository tag | v1.17.2 — Adapter Contract |
+| Current development milestone | v1.17.3 — Adapter SDK |
+| Next feature milestone | v1.18.0 Refinement |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
@@ -389,11 +389,11 @@ Example manifest shape (proposed):
 
 **Goal:** remove Baileys-specific dependencies and types from the core application framework without sacrificing typed context or security guarantees.
 
-**Baseline:** tagged v1.17.1 Core Independence. **Current branch:** `develop/1.17.2`.
+**Baseline:** tagged v1.17.2 Adapter Contract. **Current branch:** `develop/1.17.3`.
 
 **Previous checkpoint (v1.17.1):** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime and owned declaration graph achieved in isolated checks, remaining internal compatibility wire migration pending; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-09 remains open; T-06 and T-07 are future alternative WhatsApp adapter work after v2.0.0. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
 
-**v1.17.2 candidate:** added normalized media and quoted messages, button/list ingress and sends, mutations and forwarding. Legacy media conversion is optional and lazy. See [the adapter contract](docs/TRANSPORT.md). Native adapter extraction, an independent memory adapter, and controlled WhatsApp verification remain v1.17.3 work.
+**v1.17.2 candidate:** added normalized media and quoted messages, button/list ingress and sends, mutations and forwarding. Legacy media conversion is optional and lazy. See [the adapter contract](docs/TRANSPORT.md). The v1.17.3 branch adds an independently installable memory adapter and reusable conformance checks. Native adapter extraction and controlled WhatsApp verification remain open.
 
 ### 9.1 Work packages
 
@@ -463,7 +463,7 @@ This is a logical package proposal, not a requirement to publish every internal 
 - [ ] No authorization or context regression from converting transport identities. Existing neutral services can be reused unchanged.
 - [ ] Fresh consumer installs bring in only selected adapter and optional integrations.
 
-**Revised sequence:** 1.17.0 Transport boundary (stable), 1.17.1 Core Independence (tagged), 1.17.2 Adapter Contract (candidate), 1.17.3 Adapter SDK. The core retains WhatsApp-specific identity and chat semantics; only individual library dependencies are abstracted. Prior work-package proposals for alternative libraries are post-v2 directions, not release prerequisites.
+**Revised sequence:** 1.17.0 Transport boundary (stable), 1.17.1 Core Independence (tagged), 1.17.2 Adapter Contract (tagged), 1.17.3 Adapter SDK. The core retains WhatsApp-specific identity and chat semantics; only individual library dependencies are abstracted. Prior work-package proposals for alternative libraries are post-v2 directions, not release prerequisites.
 
 **Exit artifact:** Baileys-independent core and complete WhatsApp adapter contract, Baileys integration, memory adapter, conformance harness, package/consumer verification, compatibility guide and capability matrix. Do not claim production support for alternative libraries until independently verified.
 

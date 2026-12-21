@@ -1,10 +1,10 @@
 {
   "name": "create-yabai",
-  "version": "1.17.2",
+  "version": "1.17.3",
   "description": "YabaiJS project initializer",
   "type": "module",
   "bin": { "create-yabai": "./index.mjs" },
   "files": ["index.mjs", "README.md"],
-  "dependencies": { "yabai": "1.17.2" },
+  "dependencies": { "yabai": "1.17.3" },
   "license": "MIT"
 }
