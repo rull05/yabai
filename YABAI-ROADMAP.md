@@ -9,15 +9,16 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Current development candidate | v1.17.1 — Core Independence |
-| Next feature milestone | v1.17.2 Adapter Contract, v1.17.3 Adapter SDK, then v1.18.0 Refinement |
+| Latest repository tag | v1.17.1 — Core Independence |
+| Current development candidate | v1.17.2 — Adapter Contract |
+| Next feature milestone | v1.17.3 Adapter SDK, then v1.18.0 Refinement |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
 
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
-**Checkout update (2026-12-21):** the maintainer supplied `yabai-v1.17.0-stable.zip` (archive revision `ace145fc9dcc87f3f910f10e98cbeba060e3122d`). The v1.17.1 candidate removes Baileys imports from the portable source and declaration graph, introduces owned WhatsApp compatibility types and neutral connection lifecycle access, and confines native type references to adapter/auth modules. All 239 runtime cases passed with mocked external dependencies and real SQLite; 13 portable runtime tests and the 75-file core declaration check passed with Baileys removed. A separate simulated consumer strict declaration build passed without Baileys. Full installed-dependency TypeScript 7, package/scaffold smoke, fresh audit and live native integration remain local gates. See [Transport](docs/TRANSPORT.md). Yabai remains WhatsApp-focused; additional WhatsApp adapters are future work, not v2 prerequisites. Historical work-package plans and measurements remain for reference.
+**Historical checkpoint (2026-12-21):** the maintainer supplied `yabai-v1.17.0-stable.zip` (archive revision `ace145fc9dcc87f3f910f10e98cbeba060e3122d`). The v1.17.1 candidate removes Baileys imports from the portable source and declaration graph, introduces owned WhatsApp compatibility types and neutral connection lifecycle access, and confines native type references to adapter/auth modules. All 239 runtime cases passed with mocked external dependencies and real SQLite; 13 portable runtime tests and the 75-file core declaration check passed with Baileys removed. A separate simulated consumer strict declaration build passed without Baileys. Full installed-dependency TypeScript 7, package/scaffold smoke, fresh audit and live native integration remain local gates. See [Transport](docs/TRANSPORT.md). Yabai remains WhatsApp-focused; additional WhatsApp adapters are future work, not v2 prerequisites. Historical work-package plans and measurements remain for reference.
 
 ## Contents
 
@@ -388,9 +389,11 @@ Example manifest shape (proposed):
 
 **Goal:** remove Baileys-specific dependencies and types from the core application framework without sacrificing typed context or security guarantees.
 
-**Baseline:** supplied v1.17.0 stable archive. **Current branch:** `develop/1.17.1`.
+**Baseline:** tagged v1.17.1 Core Independence. **Current branch:** `develop/1.17.2`.
 
-**Candidate checkpoint:** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime and owned declaration graph achieved in isolated checks, remaining internal compatibility wire migration pending; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-09 remains open; T-06 and T-07 are future alternative WhatsApp adapter work after v2.0.0. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
+**Previous checkpoint (v1.17.1):** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime and owned declaration graph achieved in isolated checks, remaining internal compatibility wire migration pending; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-09 remains open; T-06 and T-07 are future alternative WhatsApp adapter work after v2.0.0. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
+
+**v1.17.2 candidate:** added normalized media and quoted messages, button/list ingress and sends, mutations and forwarding. Legacy media conversion is optional and lazy. See [the adapter contract](docs/TRANSPORT.md). Native adapter extraction, an independent memory adapter, and controlled WhatsApp verification remain v1.17.3 work.
 
 ### 9.1 Work packages
 
@@ -460,7 +463,7 @@ This is a logical package proposal, not a requirement to publish every internal 
 - [ ] No authorization or context regression from converting transport identities. Existing neutral services can be reused unchanged.
 - [ ] Fresh consumer installs bring in only selected adapter and optional integrations.
 
-**Revised sequence:** 1.17.0 Transport boundary (stable), 1.17.1 Core Independence (candidate), 1.17.2 Adapter Contract, 1.17.3 Adapter SDK. The core retains WhatsApp-specific identity and chat semantics; only individual library dependencies are abstracted. Prior work-package proposals for alternative libraries are post-v2 directions, not release prerequisites.
+**Revised sequence:** 1.17.0 Transport boundary (stable), 1.17.1 Core Independence (tagged), 1.17.2 Adapter Contract (candidate), 1.17.3 Adapter SDK. The core retains WhatsApp-specific identity and chat semantics; only individual library dependencies are abstracted. Prior work-package proposals for alternative libraries are post-v2 directions, not release prerequisites.
 
 **Exit artifact:** Baileys-independent core and complete WhatsApp adapter contract, Baileys integration, memory adapter, conformance harness, package/consumer verification, compatibility guide and capability matrix. Do not claim production support for alternative libraries until independently verified.
 

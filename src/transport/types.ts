@@ -2,7 +2,7 @@
  * consumed by core, not the entire protobuf or native socket API. */
 import type { Readable } from 'node:stream'
 import type { Logger } from '../types/yabai.js'
-import type { TransportParticipantAction, TransportGroupSetting } from './contract.js'
+import type { TransportParticipantAction, TransportGroupSetting, TransportInteractive } from './contract.js'
 
 export interface MessageKey {
     remoteJid?: string | null
@@ -88,6 +88,7 @@ export interface MessageRelayOptions {
 export interface MessageContent {
     text?: string
     caption?: string
+    interactive?: TransportInteractive
     mentions?: string[]
     image?: MediaSource
     video?: MediaSource

@@ -8,7 +8,6 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 
 import { fileTypeFromBuffer } from 'file-type'
-import ffmpeg from 'fluent-ffmpeg'
 
 const execAsync = promisify(exec)
 
@@ -177,6 +176,12 @@ export class MediaConverter {
     outputFormat: string,
     options: { cleanup?: boolean } = { cleanup: true },
   ): Promise<Buffer> {
+    const { default: ffmpeg } = await import('fluent-ffmpeg').catch(error => {
+      if (error?.code === 'ERR_MODULE_NOT_FOUND') {
+        throw new Error('Media conversion requires the optional fluent-ffmpeg package and FFmpeg executable', { cause: error })
+      }
+      throw error
+    })
     const tempPath = this.createTempPath(outputFormat)
     let inputTempPath: string
     if (Buffer.isBuffer(input)) {
