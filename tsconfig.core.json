@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "rootDir": "."
+  },
+  "include": [
+    "src/core.ts",
+    "tests/types/core-independence.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
+}

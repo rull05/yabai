@@ -8,16 +8,16 @@
 | Repository | https://github.com/rull05/yabai |
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
-| Latest stable baseline supplied | v1.16.0 — Manifest |
-| Current development candidate | v1.17.0 — Transport boundary (partial extraction) |
-| Next feature milestone | Finish Transport gates, then v1.18.0 — Refinement |
+| Latest stable baseline supplied | v1.17.0 — Transport boundary |
+| Current development candidate | v1.17.1 — Core Independence |
+| Next feature milestone | v1.17.2 Adapter Contract, v1.17.3 Adapter SDK, then v1.18.0 Refinement |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
 | Release strategy | Milestone-driven, not date-driven |
 
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
-**Checkout update (2026-12-21):** the maintainer supplied `yabai-v1.16.0-stable.zip`. The v1.17.0 candidate preserves Manifest, Conversation and the native adapter, adds `yabai/core` (portable normalized runtime), `yabai/transport` (neutral adapter contract), optional group capabilities, generation-safe lifecycle and group cache invalidation. All 237 runtime cases pass with recreated dependency mocks and real SQLite; the 12 portable cases can run with Baileys absent. Full installed-dependency TypeScript 7, package and scaffold smoke, live native transport and fresh audit remain local gates. This is an incremental Transport extraction, not the full neutral type/package refactor or real alternative adapters. See [Transport](docs/TRANSPORT.md). Historical benchmark results and the original work-package plans remain for reference.
+**Checkout update (2026-12-21):** the maintainer supplied `yabai-v1.17.0-stable.zip` (archive revision `ace145fc9dcc87f3f910f10e98cbeba060e3122d`). The v1.17.1 candidate removes Baileys imports from the portable source and declaration graph, introduces owned WhatsApp compatibility types and neutral connection lifecycle access, and confines native type references to adapter/auth modules. All 239 runtime cases passed with mocked external dependencies and real SQLite; 13 portable runtime tests and the 75-file core declaration check passed with Baileys removed. A separate simulated consumer strict declaration build passed without Baileys. Full installed-dependency TypeScript 7, package/scaffold smoke, fresh audit and live native integration remain local gates. See [Transport](docs/TRANSPORT.md). Yabai remains WhatsApp-focused; additional WhatsApp adapters are future work, not v2 prerequisites. Historical work-package plans and measurements remain for reference.
 
 ## Contents
 
@@ -175,7 +175,10 @@ Synthetic Node v22.16.0, mocked transport dependencies: a 512-message burst with
 | 1.15.0 | Conversation | Tagged; correction delivered in 1.15.1 | Typed events, collectors and persistent workflows |
 | 1.15.1 | Conversation correction | Stable archive supplied (patch, not a new feature milestone) | Regression tests and release metadata |
 | 1.16.0 | Manifest | Stable archive supplied | Introspection, CLI, help, scaffolding |
-| 1.17.0 | Transport | Partial candidate | Portable runtime, normalized contract, native compatibility; complete neutral types and alternative adapters remain open |
+| 1.17.0 | Transport boundary | Stable baseline | Portable runtime, initial normalized contract and native compatibility |
+| 1.17.1 | Core Independence | Candidate | Yabai-owned core types and portable declaration closure |
+| 1.17.2 | Adapter Contract | Planned | Complete WhatsApp-specific message, media, group, response and capability contracts |
+| 1.17.3 | Adapter SDK | Planned | Complete Baileys adapter extraction, testing adapter, package and conformance gates |
 | 1.18.0 | Refinement | Proposed | Security, performance, reliability hardening |
 | 2.0.0 | YabaiJS | Target | Stable application framework |
 
@@ -228,13 +231,13 @@ The following describes the established architecture, not a fresh verification o
 
 ## 6. Immediate release gates
 
-**Current gate: verify v1.17.0 Transport boundary candidate against the supplied v1.16.0 archive.**
+**Current gate: verify v1.17.1 Core Independence candidate against the supplied v1.17.0 archive.**
 
-- [ ] Apply the patch to the exact baseline (archive revision `cb3c6f2d8e17a5669b0759ddd0ad444c170665f8`).
-- [ ] Run clean install, build, types, declarations and `npm test` with real dependencies; expect 237 tests on a Node version providing `node:sqlite`.
+- [ ] Apply the patch to the exact baseline (archive revision `ace145fc9dcc87f3f910f10e98cbeba060e3122d`).
+- [ ] Run clean install, build, types, declarations, `npm run test:core` and `npm test` with real dependencies; expect 239 tests on a Node version providing `node:sqlite`.
 - [ ] Run `npm run benchmark:transport`, `npm run test:transport-package`, `npm run test:scaffold`, package dry-run and fresh audits.
 - [ ] Verify legacy native transport on a controlled test account; no live integration result is claimed.
-- [ ] Commit, push, merge, tag and export the boundary release only after local checks pass. Keep remaining Transport gates open; do not advertise complete transport independence.
+- [ ] Commit, push, merge, tag and export the core independence release only after local checks pass. Keep remaining Transport gates open; do not advertise complete transport independence.
 
 Current Scheduler boundaries that Conversation must respect: matched commands only; routing and hydration precede admission; no separate queue deadline; no forced cancellation; no automatic retries; no distributed quotas; no atomic state API; direct socket side effects are not reversible. Nested commands obtain separate slots and fail fast when capacity is unavailable. A waiting conversation must not depend on another scheduled command to receive its reply.
 
@@ -385,9 +388,9 @@ Example manifest shape (proposed):
 
 **Goal:** remove Baileys-specific dependencies and types from the core application framework without sacrificing typed context or security guarantees.
 
-**Baseline:** supplied v1.16.0 stable archive. **Branch:** `develop/1.17.0`.
+**Baseline:** supplied v1.17.0 stable archive. **Current branch:** `develop/1.17.1`.
 
-**Candidate checkpoint:** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime achieved, neutral declaration graph incomplete; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-06, T-07 and T-09 remain open. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
+**Candidate checkpoint:** T-01 inventory complete; T-02 normalized text/reaction/group contracts implemented (media/interactive/cancellation incomplete); T-03 portable runtime and owned declaration graph achieved in isolated checks, remaining internal compatibility wire migration pending; T-04 native entry preserved but not yet rewritten over the neutral contract or live-tested; T-05 fake adapter conformance and no-Baileys runtime tests implemented; T-08 export subpaths and fresh-package smoke gate implemented, full independent consumer type/install gate open; T-10 migration and capability docs added. T-09 remains open; T-06 and T-07 are future alternative WhatsApp adapter work after v2.0.0. The original acceptance criteria below intentionally remain unchecked where full evidence is missing.
 
 ### 9.1 Work packages
 
@@ -398,8 +401,8 @@ Example manifest shape (proposed):
 | T-03 | P0 | Core extraction | Core package imports no Baileys runtime or types; move adapter-specific logic out of public neutral types |
 | T-04 | P0 | Baileys adapter | Preserve supported existing behavior through a compatibility migration and real integration tests |
 | T-05 | P0 | Conformance harness | Fake adapter, deterministic failure injection, contract suite shared by adapters |
-| T-06 | P1 | wwebjs adapter | Prototype, then validated support with documented browser/session dependencies and capability differences |
-| T-07 | P1 | Whatsmeow adapter | Go bridge design and prototype with versioned IPC/RPC contract, cancellation, process lifetime and auth isolation |
+| T-06 | Post-v2 | wwebjs adapter | Prototype, then validated support with documented browser/session dependencies and capability differences |
+| T-07 | Post-v2 | Whatsmeow adapter | Go bridge design and prototype with versioned IPC/RPC contract, cancellation, process lifetime and auth isolation |
 | T-08 | P0 | Package boundaries | Explicit imports, optional adapters, independent installation and type declaration verification |
 | T-09 | P1 | Media integrations | Move deprecated/optional media conversion dependencies behind dedicated capability or integration package |
 | T-10 | P0 | Migration/docs | Upgrade path from `new Yabai({ auth })`, compatibility behavior and adapter support matrix |
@@ -451,13 +454,15 @@ This is a logical package proposal, not a requirement to publish every internal 
 - [ ] Core package compiles and runs with a fake adapter without installing Baileys or other WhatsApp implementations.
 - [ ] Emitted core declarations contain no transitive transport-specific type imports.
 - [ ] Baileys adapter passes conformance and controlled live integration: authentication, send/receive, metadata/roles, reconnect, logout and graceful stop.
-- [ ] At least one alternative adapter prototype demonstrates the boundary; only declare production support when conformance and real integration gates pass.
-- [ ] Whatsmeow bridge has a documented protocol and resource lifetime model; unsupported features are not presented as implemented.
+- [ ] An independent in-memory adapter demonstrates the boundary; alternative real WhatsApp adapters can follow v2.0.0 and require their own conformance and integration tests.
+- [ ] Unsupported operations are explicitly documented and fail predictably; Whatsmeow protocol design is a future adapter task.
 - [ ] Event ordering, duplicates, disconnect errors and capability differences are explicitly tested and documented.
 - [ ] No authorization or context regression from converting transport identities. Existing neutral services can be reused unchanged.
 - [ ] Fresh consumer installs bring in only selected adapter and optional integrations.
 
-**Exit artifact:** v1.17.0 adapter-neutral core, adapter packages or prototypes, conformance harness, compatibility guide and capability matrix. Do not claim all three transports production-ready unless their independent tests pass.
+**Revised sequence:** 1.17.0 Transport boundary (stable), 1.17.1 Core Independence (candidate), 1.17.2 Adapter Contract, 1.17.3 Adapter SDK. The core retains WhatsApp-specific identity and chat semantics; only individual library dependencies are abstracted. Prior work-package proposals for alternative libraries are post-v2 directions, not release prerequisites.
+
+**Exit artifact:** Baileys-independent core and complete WhatsApp adapter contract, Baileys integration, memory adapter, conformance harness, package/consumer verification, compatibility guide and capability matrix. Do not claim production support for alternative libraries until independently verified.
 
 ---
 
@@ -467,7 +472,7 @@ This is a logical package proposal, not a requirement to publish every internal 
 
 **Goal:** stabilize performance, correctness, security and operational quality before freezing the v2 public API.
 
-**Baseline:** verified v1.17.0. **Branch:** `develop/1.18.0`.
+**Baseline:** verified completed Transport series (target v1.17.3). **Branch:** `develop/1.18.0`.
 
 ### 10.1 Work packages
 
@@ -958,16 +963,16 @@ Maintain a stable compatibility policy after v2.0. New features should be additi
 
 ## 19. Immediate action checklist
 
-### Now — verify Transport boundary
+### Now — verify Core Independence
 
-- [ ] Verify v1.17.0 with installed dependencies, all 237 runtime tests, build, type and declaration checks.
+- [ ] Verify v1.17.1 with installed dependencies, all 239 runtime tests, build, type and declaration checks, and `npm run test:core`.
 - [ ] Benchmark Transport and run fresh portable package and starter install/build/inspect smoke tests; verify package binaries and audit.
-- [ ] Commit, push, merge, tag v1.17.0 and export stable source after the boundary release gates pass. Publish initializer only after verifying package name and permission.
+- [ ] Commit, push, merge, tag v1.17.1 and export stable source after the boundary release gates pass. Publish initializer only after verifying package name and permission.
 - [ ] Track interactive sending, durable workflow contention, transport-neutral identity and richer CLI diagnostics as follow-up work.
 
-### After the Transport boundary checkpoint
+### After the Core Independence checkpoint
 
-- [ ] Complete Transport: neutral public types, neutral media and response contract, real adapter conformance, independent installs; use a focused v1.17.x continuation if necessary.
+- [ ] Complete 1.17.2 Adapter Contract and 1.17.3 Adapter SDK: neutral WhatsApp media/response contract, Baileys adapter migration, memory adapter conformance and independent installs. Alternative real WhatsApp libraries can follow v2.0.0.
 - [ ] v1.18.0 Refinement — proposed hardening milestone, with urgent security work handled earlier.
 - [ ] v2.0.0 YabaiJS — stable public API and verified application framework.
 

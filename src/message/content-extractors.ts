@@ -1,4 +1,4 @@
-import type { proto } from 'baileys'
+import type { MessageBody } from '../transport/types.js'
 import { getContentType } from '../transport/protocol.js'
 
 import { MessageObjectKeys } from '../types/index.js'
@@ -6,7 +6,7 @@ import { ensureReturnString } from './utils.js'
 
 // --- mimetype ---
 
-type MimetypeExtractor = (msg: proto.IMessage) => string
+type MimetypeExtractor = (msg: MessageBody) => string
 
 const MIME_EXTRACTORS: Partial<Record<MessageObjectKeys, MimetypeExtractor>> = {
   imageMessage: (msg) => ensureReturnString(msg.imageMessage?.mimetype),
@@ -16,7 +16,7 @@ const MIME_EXTRACTORS: Partial<Record<MessageObjectKeys, MimetypeExtractor>> = {
   stickerMessage: (msg) => ensureReturnString(msg.stickerMessage?.mimetype),
 }
 
-export const getMimetype = (msg: proto.IMessage): string => {
+export const getMimetype = (msg: MessageBody): string => {
   if (!msg) return ''
   const type = getContentType(msg) as MessageObjectKeys
   return MIME_EXTRACTORS[type]?.(msg) ?? ''
@@ -24,7 +24,7 @@ export const getMimetype = (msg: proto.IMessage): string => {
 
 // --- animated (video / non-sticker image / animated sticker) ---
 
-export const getAnimated = (msg: proto.IMessage): boolean => {
+export const getAnimated = (msg: MessageBody): boolean => {
   if (!msg) return false
   const mime = getMimetype(msg)
   const type = getContentType(msg)
@@ -36,7 +36,7 @@ export const getAnimated = (msg: proto.IMessage): boolean => {
 
 // --- text extraction ---
 
-type TextExtractor = (msg: proto.IMessage) => string
+type TextExtractor = (msg: MessageBody) => string
 
 const TEXT_EXTRACTORS: Partial<Record<MessageObjectKeys | 'conversation', TextExtractor>> = {
   conversation: (msg) => ensureReturnString(msg.conversation),
@@ -64,7 +64,7 @@ const TEXT_EXTRACTORS: Partial<Record<MessageObjectKeys | 'conversation', TextEx
     ),
 }
 
-export const getMessageText = (message: proto.IMessage): string => {
+export const getMessageText = (message: MessageBody): string => {
   if (!message) return ''
   const type = getContentType(message) as MessageObjectKeys | 'conversation'
   return TEXT_EXTRACTORS[type]?.(message) ?? ''
@@ -72,7 +72,7 @@ export const getMessageText = (message: proto.IMessage): string => {
 
 // --- text mutation (used by YabaiMessage#setText) ---
 
-type TextSetter = (message: proto.IMessage, text: string) => void
+type TextSetter = (message: MessageBody, text: string) => void
 
 export const TEXT_SETTERS: Partial<Record<MessageObjectKeys | 'conversation', TextSetter>> = {
   conversation: (m, text) => {
@@ -95,7 +95,7 @@ export const TEXT_SETTERS: Partial<Record<MessageObjectKeys | 'conversation', Te
 
 // --- misc ---
 
-export const isViewonce = (type: string, message: proto.IMessage): boolean => {
+export const isViewonce = (type: string, message: MessageBody): boolean => {
   if (!message) return false
   // @ts-ignore
   return message[type]?.viewOnce

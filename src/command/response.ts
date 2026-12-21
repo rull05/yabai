@@ -1,5 +1,5 @@
 import { isCancelled } from '../scheduler.js'
-import type { AnyMessageContent } from 'baileys'
+import type { MessageContent } from '../transport/types.js'
 import axios from 'axios'
 import { fileTypeFromBuffer } from 'file-type'
 
@@ -39,7 +39,7 @@ async function resolveInputToBuffer(data: string | Buffer): Promise<Buffer> {
 async function buildMediaResponse(
   buffer: Buffer,
   options: ResponseOptions,
-): Promise<AnyMessageContent & { isResponse: true }> {
+): Promise<MessageContent & { isResponse: true }> {
   const fileType = await fileTypeFromBuffer(buffer)
   if (!fileType) {
     throw new Error(`response(): Cannot determine file type from Buffer<${buffer.length}>`)
@@ -81,15 +81,15 @@ async function buildMediaResponse(
   }
 }
 
-export function isResponse(obj: unknown): obj is AnyMessageContent {
+export function isResponse(obj: unknown): obj is MessageContent {
   return isPlainObject(obj) && obj.isResponse === true
 }
 
 export async function response(
-  data: string | Buffer | AnyMessageContent,
+  data: string | Buffer | MessageContent,
   caption?: string,
   fileName?: string,
-): Promise<AnyMessageContent & { isResponse: true }> {
+): Promise<MessageContent & { isResponse: true }> {
   // Pass through existing message content objects
   if (data && isPlainObject(data) && !Buffer.isBuffer(data)) {
     return { ...data, isResponse: true }

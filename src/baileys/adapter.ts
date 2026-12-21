@@ -3,9 +3,20 @@ import { markEdited } from '../message/conversation-source.js'
 import { watchBatch } from './batch.js'
 import { EventEmitter } from 'node:events'
 import type { Boom } from '@hapi/boom'
-import makeWASocket, { BinaryNode, DisconnectReason, isJidGroup, proto, WASocket } from 'baileys'
-import type { AuthState, YabaiCache, BaileysConnectedCallback, BaileysConnection, Logger, MaybePromise } from '../types/index.js'
+import makeWASocket, { BinaryNode, DisconnectReason, isJidGroup, proto, WASocket, type AuthenticationState, type GroupMetadata } from 'baileys'
+import type { AuthState, YabaiCache, Logger, MaybePromise } from '../types/index.js'
+import type { RuntimeConnection, RuntimeConnectionLifecycle, MessageEnvelope, GroupMetadata as CoreGroupMetadata } from '../transport/types.js'
 import { maybeAwait, qrcode } from '../utils/index.js'
+
+export type NativeAuthState = { state: AuthenticationState; saveCreds(): Promise<void>; removeCreds?: () => Promise<void> }
+export type NativeConnection = { connection: WASocket | null; connect(callback?: (sock: WASocket) => void): Promise<void>; disconnect(error?: Error): Promise<void> }
+type BaileysConnectedCallback = (sock: WASocket) => void
+
+const nativeSockets = new WeakSet<object>()
+/** Native handles are issued only by this adapter. */
+export function isBaileysSocket(value: unknown): value is WASocket {
+  return value !== null && typeof value === 'object' && nativeSockets.has(value)
+}
 
 const ProtocolType = proto.Message.ProtocolMessage.Type
 
@@ -18,15 +29,15 @@ export type Instance = {
     }
   }
   caches: YabaiCache
-  handle(message: proto.IWebMessageInfo, connection: WASocket): any
-  baileys: BaileysConnection
+  handle(message: MessageEnvelope, connection: RuntimeConnection): unknown
+  baileys: RuntimeConnectionLifecycle
   logger: Logger
 } & EventEmitter
 
 export const buildAdapter = (
   instance: Instance,
   createSocket: typeof makeWASocket = makeWASocket,
-): BaileysConnection => {
+): RuntimeConnectionLifecycle => {
   let generation = 0
   let pending: Promise<void> | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -51,7 +62,7 @@ export const buildAdapter = (
     }, delay)
   }
 
-  const adapter: BaileysConnection = {
+  const adapter: NativeConnection = {
     connection: null,
     async connect(callback) {
       if (pending) return pending
@@ -60,14 +71,15 @@ export const buildAdapter = (
       clearReconnect()
       const token = ++generation
       const task = async () => {
-        const { state, saveCreds, removeCreds } = await maybeAwait(instance.authState)
+        const { state, saveCreds, removeCreds } = await maybeAwait(instance.authState) as NativeAuthState
         if (stopped || token !== generation) return
         const conn = createSocket({
           auth: { creds: state.creds, keys: state.keys },
-          cachedGroupMetadata: async jid => instance.caches.groups.get(jid),
+          cachedGroupMetadata: async jid => instance.caches.groups.get(jid) as unknown as GroupMetadata | undefined,
           ...instance.config,
-          logger: instance.logger,
+          logger: instance.logger as unknown as NonNullable<Parameters<typeof makeWASocket>[0]>['logger'],
         })
+        nativeSockets.add(conn)
         adapter.connection = conn
         const active = () => !stopped && generation === token && adapter.connection === conn
         let pairingRequested = false
@@ -94,7 +106,7 @@ export const buildAdapter = (
               try {
                 const groups = await conn.groupFetchAllParticipating()
                 if (active()) {
-                  for (const [jid, metadata] of Object.entries(groups)) instance.caches.groups.set(jid, metadata)
+                  for (const [jid, metadata] of Object.entries(groups)) instance.caches.groups.set(jid, metadata as unknown as CoreGroupMetadata)
                 }
               } catch (err) {
                 report('group preload', err)
@@ -148,7 +160,7 @@ export const buildAdapter = (
               const msg = event.messages[i]!
               if (consumed.has(i) || !msg.message || msg.message.protocolMessage) continue
               try {
-                if (registry.deliver(msg)) consumed.add(i)
+                if (registry.deliver(msg as unknown as MessageEnvelope)) consumed.add(i)
               } catch (err) { report('messages.upsert', err) }
             }
           }
@@ -164,7 +176,7 @@ export const buildAdapter = (
                   ...msg, key: protocol.key ?? msg.key, message: protocol.editedMessage,
                 }) : msg
                 if (protocol) markEdited(incoming)
-                await instance.handle(incoming, conn)
+                await instance.handle(incoming as unknown as MessageEnvelope, conn as unknown as RuntimeConnection)
               } catch (err) { report('messages.upsert', err) }
             }
           } finally { unwatch?.() }
@@ -176,7 +188,7 @@ export const buildAdapter = (
             // Baileys puts the actor's envelope in reaction.key, not in the target key.
             if (reaction.key?.id && reaction.key.remoteJid === key.remoteJid) {
               conversations(instance).deliver({
-                key: reaction.key, message: { reactionMessage: { key, text: reaction.text } },
+                key: reaction.key as unknown as MessageEnvelope['key'], message: { reactionMessage: { key: key as unknown as MessageEnvelope['key'], text: reaction.text } },
               })
             }
             instance.emit('reaction', { chatId: key.remoteJid, messageId: key.id, text: reaction.text ?? '' })
@@ -194,7 +206,7 @@ export const buildAdapter = (
             if (!event.id) continue
             try {
               const metadata = await conn.groupMetadata(event.id)
-              if (active()) instance.caches.groups.set(event.id, metadata)
+              if (active()) instance.caches.groups.set(event.id, metadata as unknown as CoreGroupMetadata)
             } catch (err) {
               report('groups.update', err)
             }
@@ -216,5 +228,5 @@ export const buildAdapter = (
       try { conn?.end(error) } finally { if (wasRunning) instance.emit('stop') }
     },
   }
-  return adapter
+  return adapter as unknown as RuntimeConnectionLifecycle
 }

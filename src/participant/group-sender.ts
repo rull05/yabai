@@ -1,10 +1,10 @@
 import assert from 'node:assert'
 import { format } from 'node:util'
 
-import type { WAMessage } from 'baileys'
+import type { MessageEnvelope } from '../transport/types.js'
 import { jidDecode } from '../transport/protocol.js'
 
-import type { Yabai } from '../index.js'
+import type { Yabai } from '../yabai/yabai.js'
 
 import type { GroupChat } from '../chat/group-chat.js'
 import { IdEntry, YabaiGroupParticipantRole, YabaiSender } from '../types/index.js'
@@ -22,7 +22,7 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
     yabai: Yabai<any, any>,
     chat: GroupChat,
     { id, pn }: IdEntry,
-    message: WAMessage,
+    message: MessageEnvelope,
     pushName?: string,
   ) {
   
@@ -45,7 +45,7 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
     this.pn = pn || participant.pn
     const jid = jidDecode(this.pn || this.id)
     this.user = jid!.user
-    this.pushName = pushName ? pushName : message.pushName!
+    this.pushName = pushName ? pushName : message.pushName ?? undefined
   }
 
   inGroup(): this is GroupSender<any> {

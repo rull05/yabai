@@ -1,5 +1,5 @@
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
-import type { WASocket } from 'baileys'
+import type { RuntimeConnection } from '../transport/types.js'
 
 import type { Logger, YabaiCache } from '../types/index.js'
 
@@ -19,11 +19,11 @@ export class GroupMetadataResolver {
 
   constructor(private readonly logger: Logger) {}
 
-  async ensureCached(jid: string, conn: WASocket, caches: YabaiCache): Promise<void> {
+  async ensureCached(jid: string, conn: RuntimeConnection, caches: YabaiCache): Promise<void> {
     return traceSpan('metadata', () => this.resolve(jid, conn, caches))
   }
 
-  private async resolve(jid: string, conn: WASocket, caches: YabaiCache): Promise<void> {
+  private async resolve(jid: string, conn: RuntimeConnection, caches: YabaiCache): Promise<void> {
     if (caches.groups.has(jid)) { traceDetail('hit'); return }
 
     const pending = this.#inFlight.get(jid)
@@ -53,7 +53,7 @@ export class GroupMetadataResolver {
     }
   }
 
-  async #fetch(jid: string, conn: WASocket, caches: YabaiCache, token: object): Promise<void> {
+  async #fetch(jid: string, conn: RuntimeConnection, caches: YabaiCache, token: object): Promise<void> {
     try {
       const metadata = await conn.groupMetadata(jid)
       if (this.#tokens.get(jid) !== token) { traceStatus('skipped'); return }

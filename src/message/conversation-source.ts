@@ -1,4 +1,4 @@
-import type { WAMessage } from 'baileys'
+import type { MessageEnvelope } from '../transport/types.js'
 import { isJidGroup, jidNormalizedUser } from '../transport/protocol.js'
 
 // Keep transport identity separate from the mutable message exposed to hooks.
@@ -18,7 +18,7 @@ function senderId(primary?: string | null, alternate?: string | null): string | 
     return first.endsWith('@lid') ? second : first
 }
 
-export function ownerKey(message: WAMessage): string | undefined {
+export function ownerKey(message: MessageEnvelope): string | undefined {
     const key = message.key
     if (edited.has(message) || !key?.remoteJid || key.fromMe) return
     const group = isJidGroup(key.remoteJid)
@@ -32,7 +32,7 @@ export function ownerKey(message: WAMessage): string | undefined {
 type Source = { readonly owner?: string; readonly messageId?: string | null }
 const sources = new WeakMap<object, Source>()
 
-export function captureSource(target: object, message: WAMessage): void {
+export function captureSource(target: object, message: MessageEnvelope): void {
     sources.set(target, { owner: ownerKey(message), messageId: message.key.id })
 }
 

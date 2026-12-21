@@ -1,5 +1,4 @@
-import type { WAMessage, WASocket, GroupMetadata } from 'baileys'
-import type { BaileysConnection } from '../types/index.js'
+import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle, GroupMetadata, MessageContent } from './types.js'
 import type { Yabai } from '../yabai/yabai.js'
 import { conversations } from '../conversation.js'
 import { watchBatch } from './batch.js'
@@ -25,7 +24,7 @@ function messageId(value: string): string {
     if (!validId(value)) throw new TypeError('Invalid transport message ID')
     return value
 }
-function wire(message: TransportMessage, bot: TransportIdentity): WAMessage {
+function wire(message: TransportMessage, bot: TransportIdentity): MessageEnvelope {
     const id = messageId(message.id), chat = chatId(message.chatId), sender = identity(message.sender)
     if (typeof message.text !== 'string' || (message.fromMe !== undefined && typeof message.fromMe !== 'boolean') || (message.pushName !== undefined && typeof message.pushName !== 'string')) throw new TypeError('Invalid transport text message')
     const own = message.fromMe === true
@@ -36,7 +35,7 @@ function wire(message: TransportMessage, bot: TransportIdentity): WAMessage {
         key: { id, remoteJid: chat, fromMe: own,
             ...(group.test(chat) ? { participant: sender.id, participantAlt: sender.phone } : { remoteJidAlt: !own ? (sender.id === chat ? sender.phone : sender.id) : undefined }) },
         message: { conversation: message.text }, pushName: message.pushName,
-    } as WAMessage
+    }
 }
 function groupWire(value: TransportGroup, expected: string): GroupMetadata {
     if (!value || value.id !== expected || typeof value.subject !== 'string' || !Array.isArray(value.participants) || (value.announce !== undefined && typeof value.announce !== 'boolean')) throw new TypeError('Invalid transport group metadata')
@@ -50,9 +49,9 @@ function groupWire(value: TransportGroup, expected: string): GroupMetadata {
         }
         return { id: normalized.id, lid: normalized.id.endsWith('@lid') ? normalized.id : undefined, phoneNumber: normalized.phone, admin: p.role === 'member' ? null : p.role }
     })
-    return { id: expected, subject: value.subject, announce: value.announce, participants } as GroupMetadata
+    return { id: expected, subject: value.subject, announce: value.announce, participants }
 }
-export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAdapter, invalidate: (jid?: string) => void): { connection: BaileysConnection; info: TransportInfo } {
+export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAdapter, invalidate: (jid?: string) => void): { connection: RuntimeConnectionLifecycle; info: TransportInfo } {
     if (!adapter || typeof adapter.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(adapter.name) || typeof adapter.start !== 'function' || typeof adapter.stop !== 'function' || typeof adapter.sendText !== 'function') throw new TypeError('Invalid transport adapter')
     const bot = identity(adapter.identity)
     const caps: TransportCapability[] = ['text']
@@ -66,7 +65,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
     const facade = {
         user: { id: bot.phone ?? bot.id, lid: bot.id },
         get logger() { return app.logger },
-        async sendMessage(jid: string, content: Record<string, unknown>, opts?: { quoted?: WAMessage | null; to?: string }) {
+        async sendMessage(jid: string, content: MessageContent, opts?: { quoted?: MessageEnvelope | null; to?: string }) {
             if (!started) throw new Error('Transport is not connected')
             chatId(jid)
             if (!content || typeof content.text !== 'string' || Object.keys(content).some(k => k !== 'text' && k !== 'mentions' && k !== 'isResponse')) throw new TransportUnsupportedError('non-text response')
@@ -104,8 +103,8 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
         },
         async relayMessage() { throw new TransportUnsupportedError('relayMessage') },
         async updateMediaMessage() { throw new TransportUnsupportedError('updateMediaMessage') },
-    } as unknown as WASocket
-    const connection: BaileysConnection = {
+    } satisfies RuntimeConnection
+    const connection: RuntimeConnectionLifecycle = {
         connection: null,
         async connect(callback) {
             if (stopping || failedStop) throw new Error('Transport requires successful cleanup before restart')

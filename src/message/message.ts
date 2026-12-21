@@ -2,7 +2,7 @@ import { captureSource, copySource } from './conversation-source.js'
 import { traceSpan, traceDetail } from '../trace.js'
 import { Transform } from 'node:stream'
 
-import type { AnyMessageContent, MessageRelayOptions, MiscMessageGenerationOptions, proto, WAMessage, WASocket } from 'baileys'
+import type { MessageContent, MessageRelayOptions, MessageSendOptions, MessageBody, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
 import { areJidsSameUser, downloadMediaMessage, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
 
 import { DOWNLOADABLE_MESSAGE } from '../constants.js'
@@ -33,13 +33,13 @@ import {
   isViewonce,
   TEXT_SETTERS,
 } from './content-extractors.js'
-import { getInnerMessage, getMentions, parseChatId, parseSenderId } from './utils.js'
+import { getInnerMessage, getMentions, getContextInfo, parseChatId, parseSenderId } from './utils.js'
 
 type DownloadType = 'buffer' | 'stream'
 type DownloadResult<T extends DownloadType> = T extends 'buffer' ? Buffer : Transform
 
 /** Internal lightweight routing envelope; no participant or quoted-message construction. */
-export function readMessageEnvelope(webMessage: WAMessage) {
+export function readMessageEnvelope(webMessage: MessageEnvelope) {
   const message = normalizeMessageContent(webMessage.message)!
   return { message, text: getMessageText(message) }
 }
@@ -77,11 +77,11 @@ export function prepareGroupContext(message: object): Promise<void> | undefined 
 export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   public readonly kind: Kind
 
-  webMessage: WAMessage
-  message: proto.IMessage
+  webMessage: MessageEnvelope
+  message: MessageBody
   chat!: YabaiChat<Kind>
   sender!: YabaiSender<Kind>
-  key: WAMessage['key']
+  key: MessageEnvelope['key']
 
   quoted!: AnyYabaiMessage | null
   msg: ReturnType<typeof getInnerMessage>
@@ -91,10 +91,10 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   isViewonce: boolean
   text: string
 
-  protected _conn: WASocket
+  protected _conn: RuntimeConnection
   protected _yabai: Yabai<any, any>
 
-  private constructor(yabai: Yabai<any, any>, webMessage: WAMessage, conn: WASocket, envelope?: Envelope, load?: MetadataLoader) {
+  private constructor(yabai: Yabai<any, any>, webMessage: MessageEnvelope, conn: RuntimeConnection, envelope?: Envelope, load?: MetadataLoader) {
     captureSource(this, webMessage)
     this.webMessage = webMessage
     this._conn = conn
@@ -134,7 +134,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     }
 
     const { message, text } = envelope ?? readMessageEnvelope(webMessage)
-    const type = getContentType(message) as keyof WAMessage
+    const type = getContentType(message) as MessageObjectKeys
     const innerMessage = getInnerMessage(message!, type as MessageObjectKeys)
 
     this.message = message!
@@ -164,20 +164,20 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
 
   static create(
     yabai: Yabai<any, any>,
-    message: WAMessage,
-    conn: WASocket,
+    message: MessageEnvelope,
+    conn: RuntimeConnection,
   ): YabaiMessage<'group'> | YabaiMessage<'private'> {
     return new YabaiMessage(yabai, message, conn) as AnyYabaiMessage
   }
 
   /** @internal Only dispatch may create an unhydrated group context. */
-  static createDeferred(yabai: Yabai<any, any>, message: WAMessage, conn: WASocket, load: MetadataLoader, envelope?: Envelope): AnyYabaiMessage {
+  static createDeferred(yabai: Yabai<any, any>, message: MessageEnvelope, conn: RuntimeConnection, load: MetadataLoader, envelope?: Envelope): AnyYabaiMessage {
     return new YabaiMessage(yabai, message, conn, envelope, load) as AnyYabaiMessage
   }
 
 
-  serialize(): WAMessage {
-    const key: WAMessage['key'] = {
+  serialize(): MessageEnvelope {
+    const key: MessageEnvelope['key'] = {
       remoteJid: this.chat.id,
       id: this.webMessage.key?.id || generateMessageIDV2(this._conn.user?.id),
       fromMe: true,
@@ -189,10 +189,10 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       message: this.webMessage.message,
       messageTimestamp: Date.now(),
       pushName: this.sender.pushName,
-    } as WAMessage
+    } as MessageEnvelope
   }
 
-  setText(message: proto.IMessage, text: string) {
+  setText(message: MessageBody, text: string) {
     this.text = text
     if (!message) return
 
@@ -282,23 +282,23 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   }
 
   async send(
-    content: string | AnyMessageContent,
+    content: string | MessageContent,
     options?: YabaiMessageGenerationOpts,
   ): Promise<AnyYabaiMessage> {
     if (typeof content === 'string') {
       content = { text: content }
     }
     if ('caption' in content && !('document' in content) && !content.mentions?.length) {
-      content.mentions = parseMention(content.caption)
+      content.mentions = parseMention(content.caption ?? '')
     } else if ('text' in content && !content.mentions?.length) {
-      content.mentions = parseMention(content.text)
+      content.mentions = parseMention(content.text ?? '')
     }
 
     const waMessage = await traceSpan('send', async () => {
       const sent = await this._conn.sendMessage(
         options?.to || this.webMessage.key.remoteJid!,
         content,
-        options as MiscMessageGenerationOptions,
+        options as MessageSendOptions,
       )
       if (!sent) throw new Error('Failed to send message')
       return sent
@@ -347,7 +347,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     return await this.send({ edit: this.webMessage.key, text: content }, options)
   }
 
-  async reply(content: string | AnyMessageContent, options?: YabaiMessageGenerationOpts) {
+  async reply(content: string | MessageContent, options?: YabaiMessageGenerationOpts) {
     options = {
       quoted: this.webMessage,
       ...options,
@@ -442,10 +442,8 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
    */
   private parseQuoted(innerMessage: ReturnType<typeof getInnerMessage>) {
     let quoted: AnyYabaiMessage | null = null
-    // @ts-ignore trust me bro
-    if (innerMessage && innerMessage.contextInfo) {
-      // @ts-ignore trust me bro (2)
-      const contextInfo = innerMessage.contextInfo as proto.ContextInfo
+    const contextInfo = getContextInfo(innerMessage)
+    if (contextInfo) {
       if (contextInfo.quotedMessage) {
         const q = contextInfo.quotedMessage
         const isQuoteditself = !isLidUser(contextInfo.participant!)
@@ -465,7 +463,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
                 areJidsSameUser(this.webMessage.key.remoteJid!, this._conn.user?.id),
           },
           message: q,
-        } as WAMessage
+        } as MessageEnvelope
 
         quoted = YabaiMessage.create(this._yabai, webQuotedMessage, this._conn)
       }

@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
 
 import NodeCache from '@cacheable/node-cache'
-import type { WAMessage, WASocket } from 'baileys'
+import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle } from '../transport/types.js'
 import { isJidGroup, isJidStatusBroadcast } from '../transport/protocol.js'
 import P from 'pino'
 
@@ -20,7 +20,6 @@ import {
   ReservedContextKey,
   AnyYabaiMessage,
   BaileysConnectedCallback,
-  BaileysConnection,
   YabaiConfig,
   YabaiEventMap,
   MaybeArray,
@@ -60,7 +59,9 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public config: YabaiConfig
   public logger: Logger
   public caches: YabaiCache
-  public readonly baileys: BaileysConnection
+  public readonly connection: RuntimeConnectionLifecycle
+  /** @deprecated Use connection. Native-specific operations belong in yabai/baileys. */
+  get baileys(): RuntimeConnectionLifecycle { return this.connection }
   readonly #authState?: MaybePromise<AuthState>
   public readonly transportInfo?: TransportInfo
   get authState(): MaybePromise<AuthState> {
@@ -75,7 +76,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
-  constructor(config: { auth: MaybePromise<AuthState>; baileys?: (inst: Yabai<any, any>) => BaileysConnection; transport?: never } | { transport: TransportAdapter; auth?: never; baileys?: never }) {
+  constructor(config: { auth: MaybePromise<AuthState>; baileys?: (inst: Yabai<any, any>) => RuntimeConnectionLifecycle; transport?: never } | { transport: TransportAdapter; auth?: never; baileys?: never }) {
     super()
     if (config.transport && (config.auth !== undefined || config.baileys !== undefined)) throw new TypeError('Choose either transport or native authentication')
     this.#authState = config.auth
@@ -93,9 +94,9 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
         if (jid === undefined) groups.clear()
         else groups.delete(jid)
       })
-      this.baileys = bridge.connection
+      this.connection = bridge.connection
       this.transportInfo = bridge.info
-    } else this.baileys = config.baileys ? config.baileys(this) : legacyAdapter(this)
+    } else this.connection = config.baileys ? config.baileys(this) : legacyAdapter(this)
   }
 
   /** Configure once before the first workflow. Use a stable, app-specific namespace. */
@@ -259,7 +260,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   /** @internal Outgoing normalized group messages may need to hydrate after cache invalidation. */
-  ensureTransportGroup(jid: string, conn: WASocket): Promise<void> {
+  ensureTransportGroup(jid: string, conn: RuntimeConnection): Promise<void> {
     return this.#groupMetadataResolver.ensureCached(jid, conn, this.caches)
   }
 
@@ -303,9 +304,9 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     scheduler?.assertExternal()
     scheduler?.reopen()
     conversations(this).closed = false
-    if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.baileys.connect(cb)); return }
+    if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.connection.connect(cb)); return }
     await this.#application.run(commands => this.publish(commands), {
-      connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
+      connect: () => this.connection.connect(cb), disconnect: () => this.connection.disconnect(),
     })
   }
 
@@ -327,8 +328,8 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
       registry.close()
       scheduler.close()
       const stopped = this.#application
-        ? this.#application.stop(async () => { await scheduler.drain(); await this.baileys.disconnect(err) })
-        : Promise.all([scheduler.drain(), registry.drain()]).then(() => traceSpan('transportDisconnect', () => this.baileys.disconnect(err)))
+        ? this.#application.stop(async () => { await scheduler.drain(); await this.connection.disconnect(err) })
+        : Promise.all([scheduler.drain(), registry.drain()]).then(() => traceSpan('transportDisconnect', () => this.connection.disconnect(err)))
       void stopped.then(resolve, reject)
     } catch (error) { reject(error) }
     await this.#schedulerStopping
@@ -364,7 +365,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return this
   }
 
-  onStart(callback: (conn: WASocket) => void): this {
+  onStart(callback: (conn: RuntimeConnection) => void): this {
     this.on('start', callback)
     return this
   }
@@ -374,14 +375,14 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return this
   }
 
-  async handle(message: WAMessage, conn: WASocket): Promise<this> {
+  async handle(message: MessageEnvelope, conn: RuntimeConnection): Promise<this> {
     if (this.#trace) return this.#trace.root('message', () => this.handleInternal(message, conn))
     if (hasActiveTrace()) return withoutTrace(() => this.handleInternal(message, conn))
     if (this.#application) return this.#application.dispatch(() => this.dispatchMessage(message, conn), this)
     return this.dispatchMessage(message, conn)
   }
 
-  private async handleInternal(message: WAMessage, conn: WASocket): Promise<this> {
+  private async handleInternal(message: MessageEnvelope, conn: RuntimeConnection): Promise<this> {
     if (this.#application) {
       let admitted = false
       const result = await this.#application.dispatch(() => { admitted = true; return this.dispatchMessage(message, conn) }, this)
@@ -391,7 +392,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return this.dispatchMessage(message, conn)
   }
 
-  private async dispatchMessage(message: WAMessage, conn: WASocket): Promise<this> {
+  private async dispatchMessage(message: MessageEnvelope, conn: RuntimeConnection): Promise<this> {
     try {
       if (
         !message.message ||

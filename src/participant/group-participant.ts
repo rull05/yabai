@@ -1,6 +1,6 @@
-import type { GroupParticipant as BaileysGroupParticipant } from 'baileys'
+import type { GroupParticipantData } from '../transport/types.js'
 
-import type { Yabai } from '../index.js'
+import type { Yabai } from '../yabai/yabai.js'
 import {
   AnyYabaiGroupParticipant,
   YabaiGroupParticipant,
@@ -16,7 +16,7 @@ export class GroupParticipant<R extends YabaiGroupParticipantRole>
 
   protected _yabai: Yabai<any, any>
 
-  constructor(yabai: Yabai<any, any>, participant: BaileysGroupParticipant | AnyYabaiGroupParticipant) {
+  constructor(yabai: Yabai<any, any>, participant: GroupParticipantData | AnyYabaiGroupParticipant) {
     const isYabaiGroupParticipant = (p: unknown): p is AnyYabaiGroupParticipant => {
       return p instanceof GroupParticipant
     }
@@ -27,7 +27,7 @@ export class GroupParticipant<R extends YabaiGroupParticipantRole>
       this.role = participant.role as R
     } else {
       this.id = participant.lid || participant.id
-      this.pn = participant.phoneNumber
+      this.pn = participant.phoneNumber ?? undefined
       this.role = (participant.admin ?? 'member') as R
     }
     this._yabai = yabai

@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -29,7 +29,8 @@
     "benchmark:manifest": "npm run build && node benchmarks/manifest.mjs",
     "test:scaffold": "npm run build && node tests/scaffold-smoke.mjs",
     "benchmark:transport": "npm run build && node benchmarks/transport.mjs",
-    "test:transport-package": "npm run build && node tests/transport-pack-smoke.mjs"
+    "test:transport-package": "npm run build && node tests/transport-pack-smoke.mjs",
+    "test:core": "tsc -p tsconfig.core.json && node tests/core-declarations.mjs"
   },
   "repository": {
     "type": "git",
