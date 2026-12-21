@@ -29,8 +29,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.15.1 | Conversation correction (verified baseline) | Align prompt assertion, test identity rejection and hydration failure in both engines, synchronize version metadata |
 | 1.16.0 | [Manifest and developer tooling](MANIFEST.md) | Introspection, help generation, CLI, project generator, minimal/standard/modular/monorepo starter templates |
 | 1.17.0 | [Transport boundary](TRANSPORT.md) (stable baseline) | Portable runtime and initial normalized WhatsApp adapter |
-| 1.17.1 | Core Independence (candidate) | Yabai-owned types, no Baileys declaration imports, core-only and independent consumer type gates |
-| 1.17.2 | Adapter Contract | Complete neutral WhatsApp response/media/group capabilities and remove remaining compatibility wire assumptions |
+| 1.17.1 | Core Independence (tagged) | Yabai-owned types, no Baileys declaration imports, core-only and independent consumer type gates |
+| 1.17.2 | [Adapter Contract](TRANSPORT.md) (candidate) | Neutral media, quotes, selections and message operations; optional legacy converter; native migration remains in Adapter SDK |
 | 1.17.3 | Adapter SDK | Baileys extraction, memory adapter, conformance and independent package installation |
 | 1.18.0 | Refinement and hardening (proposed) | Profile Trace/Prism, dependency audits, stress and real transport integration; finish deferred scheduler infrastructure |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |

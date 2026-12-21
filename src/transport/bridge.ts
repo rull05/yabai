@@ -1,8 +1,14 @@
-import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle, GroupMetadata, MessageContent } from './types.js'
+import { Readable } from 'node:stream'
+import { mediaFields, normalizedContent } from './envelope.js'
+import { pinTypes } from './protocol.js'
+import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle, GroupMetadata, MessageContent, MessageKey, MessageSendOptions, MediaSource } from './types.js'
 import type { Yabai } from '../yabai/yabai.js'
 import { conversations } from '../conversation.js'
 import { watchBatch } from './batch.js'
-import { TransportUnsupportedError, type TransportAdapter, type TransportIdentity, type TransportMessage, type TransportReaction, type TransportGroup, type TransportInfo, type TransportCapability, type TransportIngress, type TransportParticipantAction, type TransportGroupSetting } from './contract.js'
+import { TransportUnsupportedError, type TransportAdapter, type TransportIdentity, type TransportMessage, type TransportReaction, type TransportGroup, type TransportInfo, type TransportCapability, type TransportIngress, type TransportParticipantAction, type TransportGroupSetting,
+    type TransportInteractive, type TransportMedia, type TransportMediaKind, type TransportMutation,
+    type TransportDelivery, type TransportMessageTarget, type TransportSelection,
+} from './contract.js'
 
 const user = /^\d+@(s\.whatsapp\.net|lid)$/
 const phone = /^\d+@s\.whatsapp\.net$/
@@ -24,19 +30,66 @@ function messageId(value: string): string {
     if (!validId(value)) throw new TypeError('Invalid transport message ID')
     return value
 }
-function wire(message: TransportMessage, bot: TransportIdentity): MessageEnvelope {
-    const id = messageId(message.id), chat = chatId(message.chatId), sender = identity(message.sender)
-    if (typeof message.text !== 'string' || (message.fromMe !== undefined && typeof message.fromMe !== 'boolean') || (message.pushName !== undefined && typeof message.pushName !== 'string')) throw new TypeError('Invalid transport text message')
-    const own = message.fromMe === true
-    if (own && (sender.id !== bot.id || sender.phone !== bot.phone)) throw new TypeError('Invalid outgoing sender identity')
-    if (!own && (sender.id === bot.id || sender.phone === bot.id || (bot.phone && (sender.id === bot.phone || sender.phone === bot.phone)))) throw new TypeError('Invalid incoming sender identity')
-    if (!group.test(chat) && !own && chat !== sender.id && chat !== sender.phone) throw new TypeError('Private chat and sender identity disagree')
-    return {
-        key: { id, remoteJid: chat, fromMe: own,
-            ...(group.test(chat) ? { participant: sender.id, participantAlt: sender.phone } : { remoteJidAlt: !own ? (sender.id === chat ? sender.phone : sender.id) : undefined }) },
-        message: { conversation: message.text }, pushName: message.pushName,
-    }
+function mentions(ids: readonly string[] | undefined): string[] | undefined {
+    if (ids === undefined) return
+    if (!Array.isArray(ids)) throw new TypeError('Invalid transport mentions')
+    return Array.from(ids, id => {
+        if (typeof id !== 'string' || !user.test(id)) throw new TypeError('Invalid transport mentions')
+        return id
+    })
 }
+
+function media(value: TransportMedia): TransportMedia {
+    if (!value || !Object.hasOwn(mediaFields, value.kind) ||
+        (value.mimetype !== undefined && typeof value.mimetype !== 'string') ||
+        (value.fileName !== undefined && typeof value.fileName !== 'string') ||
+        (value.animated !== undefined && typeof value.animated !== 'boolean') ||
+        (value.viewOnce !== undefined && typeof value.viewOnce !== 'boolean')) throw new TypeError('Invalid transport media')
+    const { kind, mimetype, fileName, animated, viewOnce } = value
+    return Object.freeze({ kind, id: messageId(value.id), mimetype, fileName, animated, viewOnce })
+}
+
+function selection(value: TransportSelection): TransportSelection {
+    if (!value || (value.kind !== 'button' && value.kind !== 'list')) throw new TypeError('Invalid transport selection')
+    return Object.freeze({ kind: value.kind, id: messageId(value.id) })
+}
+
+function interactive(value: TransportInteractive): TransportInteractive {
+    if (!value || (value.kind !== 'button' && value.kind !== 'list') || typeof value.text !== 'string' ||
+        !Array.isArray(value.choices) || !value.choices.length) throw new TypeError('Invalid transport interactive message')
+    const ids = new Set<string>()
+    const choices = Array.from(value.choices, choice => {
+        const id = messageId(choice?.id)
+        if (ids.has(id) || typeof choice.title !== 'string' || !choice.title.trim()) throw new TypeError('Invalid transport interactive choice')
+        ids.add(id)
+        return { id, title: choice.title }
+    })
+    return { kind: value.kind, text: value.text, choices }
+}
+
+function mediaSource(value: MediaSource): MediaSource {
+    if (Buffer.isBuffer(value)) return value
+    if (value && typeof value === 'object') {
+        if ('url' in value && (typeof value.url === 'string' || value.url instanceof URL)) return { url: value.url }
+        if ('stream' in value && value.stream instanceof Readable) return { stream: value.stream }
+    }
+    throw new TypeError('Invalid transport media source')
+}
+
+function onlyFields(value: object, fields: readonly string[]): boolean {
+    return Object.keys(value).every(key => fields.includes(key))
+}
+
+function target(jid: string, key: MessageKey): TransportMessageTarget {
+    if (!key || key.remoteJid !== jid) throw new TransportUnsupportedError('cross-chat message mutation')
+    const participantId = key.participant
+    if (group.test(jid) && (typeof participantId !== 'string' || !user.test(participantId))) {
+        throw new TypeError('Invalid transport target participant')
+    }
+    return { chatId: jid, messageId: messageId(key.id!), fromMe: key.fromMe === true,
+        ...(group.test(jid) && participantId ? { participantId } : {}) }
+}
+
 function groupWire(value: TransportGroup, expected: string): GroupMetadata {
     if (!value || value.id !== expected || typeof value.subject !== 'string' || !Array.isArray(value.participants) || (value.announce !== undefined && typeof value.announce !== 'boolean')) throw new TypeError('Invalid transport group metadata')
     const seen = new Set<string>()
@@ -55,51 +108,178 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
     if (!adapter || typeof adapter.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(adapter.name) || typeof adapter.start !== 'function' || typeof adapter.stop !== 'function' || typeof adapter.sendText !== 'function') throw new TypeError('Invalid transport adapter')
     const bot = identity(adapter.identity)
     const caps: TransportCapability[] = ['text']
-    for (const [method, capability] of [['groupMetadata', 'groupMetadata'], ['groupParticipantsUpdate', 'groupParticipants'], ['groupSettingUpdate', 'groupSettings'], ['groupInviteCode', 'groupInvite']] as const) {
+    for (const [method, capability] of [
+        ['groupMetadata', 'groupMetadata'], ['groupParticipantsUpdate', 'groupParticipants'],
+        ['groupSettingUpdate', 'groupSettings'], ['groupInviteCode', 'groupInvite'],
+        ['sendMedia', 'mediaSend'], ['downloadMedia', 'mediaDownload'],
+        ['sendInteractive', 'interactiveSend'], ['mutateMessage', 'messageMutation'], ['forwardMessage', 'forward'],
+    ] as const) {
         if (adapter[method] !== undefined && typeof adapter[method] !== 'function') throw new TypeError('Invalid transport capability')
         if (adapter[method]) caps.push(capability)
     }
     const info = Object.freeze({ name: adapter.name, capabilities: Object.freeze(caps) })
     let epoch = 0, pending: Promise<void> | undefined, stopping: Promise<void> | undefined
     let started = false, failedStop = false
+    function assertGeneration(generation: number): void {
+        if (!started || generation !== epoch) throw new Error('Transport changed during operation')
+    }
+
+    function wire(input: TransportMessage, generation: number, sentMedia?: Pick<TransportMedia, 'kind' | 'mimetype'>): MessageEnvelope {
+        const id = messageId(input.id), chat = chatId(input.chatId), sender = identity(input.sender)
+        if (typeof input.text !== 'string' || (input.fromMe !== undefined && typeof input.fromMe !== 'boolean') ||
+            (input.pushName !== undefined && typeof input.pushName !== 'string')) throw new TypeError('Invalid transport message')
+        const own = input.fromMe === true
+        if (own && (sender.id !== bot.id || sender.phone !== bot.phone)) throw new TypeError('Invalid outgoing sender identity')
+        const isBot = sender.id === bot.id || sender.phone === bot.id ||
+            (bot.phone !== undefined && (sender.id === bot.phone || sender.phone === bot.phone))
+        if (!own && isBot) throw new TypeError('Invalid incoming sender identity')
+        const inGroup = group.test(chat)
+        if (!inGroup && !own && chat !== sender.id && chat !== sender.phone) throw new TypeError('Private chat and sender identity disagree')
+        const attached = input.media === undefined ? undefined : media(input.media)
+        const selected = input.selection === undefined ? undefined : selection(input.selection)
+        if (attached && selected) throw new TypeError('Transport message cannot have both media and a selection')
+        const quoted = input.quoted === undefined ? undefined : wire({ ...input.quoted, chatId: chat, quoted: undefined, mentions: undefined }, generation)
+        const mentioned = mentions(input.mentions)
+        const kind = attached?.kind ?? sentMedia?.kind
+        const text = selected?.id ?? input.text
+        const type = kind ? mediaFields[kind] : selected ? (selected.kind === 'button' ? 'buttonsResponseMessage' : 'listResponseMessage') : mentioned?.length || quoted ? 'extendedTextMessage' : 'conversation'
+        const contextInfo = mentioned?.length ? { mentionedJid: mentioned } : undefined
+        const message = type === 'conversation' ? { conversation: text }
+            : { [type]: { text, caption: kind ? text : undefined, mimetype: attached?.mimetype ?? sentMedia?.mimetype,
+                viewOnce: attached?.viewOnce, isAnimated: attached?.animated, contextInfo,
+                ...(selected?.kind === 'button' ? { selectedButtonId: text } : {}),
+                ...(selected?.kind === 'list' ? { singleSelectReply: { selectedRowId: text } } : {}), } }
+        const envelope: MessageEnvelope = {
+            key: { id, remoteJid: chat, fromMe: own, ...(inGroup ? { participant: sender.id, participantAlt: sender.phone }
+                : { remoteJidAlt: !own ? (sender.id === chat ? sender.phone : sender.id) : undefined }) },
+            message,
+            pushName: input.pushName,
+        }
+        normalizedContent.set(envelope, { type, text, mimetype: attached?.mimetype ?? sentMedia?.mimetype, media: attached, selection: selected, quoted,
+            ...(adapter.forwardMessage && !attached?.viewOnce ? { async forward(destination) {
+                assertGeneration(generation)
+                const receipt = await adapter.forwardMessage!({
+                    source: { chatId: chat, messageId: id, fromMe: own, ...(inGroup ? { participantId: sender.id } : {}) },
+                    chatId: chatId(destination),
+                })
+                assertGeneration(generation)
+                // The copy gets a new message ID. The original media reference is not reused.
+                return wire({ id: receipt.id, chatId: destination, sender: bot, fromMe: true, text }, generation, kind ? { kind, mimetype: attached?.mimetype ?? sentMedia?.mimetype } : undefined)
+            } } : {}),
+            ...(attached && adapter.downloadMedia ? { async download(mode) {
+                assertGeneration(generation)
+                const result = await adapter.downloadMedia!({ chatId: chat, messageId: id, media: attached, mode })
+                if (!started || generation !== epoch) {
+                    if (result instanceof Readable) result.destroy()
+                    assertGeneration(generation)
+                }
+                return result
+            } } : {}),
+        })
+        return envelope
+    }
+
+    async function mutate(jid: string, content: MessageContent, opts: MessageSendOptions | undefined): Promise<MessageEnvelope> {
+        if (opts?.quoted) throw new TransportUnsupportedError('quote on a message mutation')
+        let mutation: TransportMutation
+        if (content.edit && typeof content.text === 'string' && onlyFields(content, ['edit', 'text', 'mentions'])) {
+            mutation = { ...target(jid, content.edit), kind: 'edit', text: content.text, mentions: mentions(content.mentions) }
+            if (!mutation.fromMe) throw new TypeError('Cannot edit another sender’s message')
+        } else if (content.delete && onlyFields(content, ['delete'])) {
+            mutation = { ...target(jid, content.delete), kind: 'delete' }
+        } else if (content.react && typeof content.react.text === 'string' && onlyFields(content, ['react'])) {
+            mutation = { ...target(jid, content.react.key), kind: 'reaction', text: content.react.text }
+        } else if (content.pin && onlyFields(content, ['pin', 'type', 'time'])) {
+            const selected = target(jid, content.pin)
+            const duration = content.time
+            if (content.type === pinTypes.PIN_FOR_ALL && (duration === 86400 || duration === 604800 || duration === 2592000)) {
+                mutation = { ...selected, kind: 'pin', duration }
+            } else if (content.type === pinTypes.UNPIN_FOR_ALL && duration === undefined) {
+                mutation = { ...selected, kind: 'unpin' }
+            } else throw new TypeError('Invalid transport pin request')
+        } else throw new TransportUnsupportedError('message mutation payload')
+        if (!adapter.mutateMessage) throw new TransportUnsupportedError(mutation.kind)
+        const generation = epoch
+        const receipt = await adapter.mutateMessage(mutation)
+        assertGeneration(generation)
+        return wire({ id: receipt.id, chatId: jid, sender: bot, text: mutation.kind === 'edit' ? mutation.text : '', fromMe: true }, generation)
+    }
     const facade = {
         user: { id: bot.phone ?? bot.id, lid: bot.id },
         get logger() { return app.logger },
-        async sendMessage(jid: string, content: MessageContent, opts?: { quoted?: MessageEnvelope | null; to?: string }) {
+        async sendMessage(jid: string, content: MessageContent, opts?: MessageSendOptions) {
             if (!started) throw new Error('Transport is not connected')
             chatId(jid)
-            if (!content || typeof content.text !== 'string' || Object.keys(content).some(k => k !== 'text' && k !== 'mentions' && k !== 'isResponse')) throw new TransportUnsupportedError('non-text response')
-            if (opts && Object.keys(opts).some(k => k !== 'quoted' && k !== 'to')) throw new TransportUnsupportedError('native send options')
+            if (!content || typeof content !== 'object') throw new TypeError('Invalid transport response')
+            if (opts && !onlyFields(opts, ['quoted', 'to'])) throw new TransportUnsupportedError('native send options')
+            if ('edit' in content || 'delete' in content || 'react' in content || 'pin' in content) return mutate(jid, content, opts)
             const quoted = opts?.quoted?.key
             if (quoted && quoted.remoteJid !== jid) throw new TransportUnsupportedError('cross-chat quote')
-            const mentions = content.mentions
-            if (mentions !== undefined && (!Array.isArray(mentions) || mentions.some(x => typeof x !== 'string' || !user.test(x)))) throw new TypeError('Invalid transport mentions')
+            const mentioned = mentions(content.mentions)
+            const delivery: TransportDelivery = { chatId: jid,
+                ...(quoted ? { quoteId: messageId(quoted.id!) } : {}), ...(mentioned?.length ? { mentions: mentioned } : {}) }
             const generation = epoch
-            const sent = await adapter.sendText({ chatId: jid, text: content.text, ...(quoted ? { quoteId: messageId(quoted.id!) } : {}), ...(mentions?.length ? { mentions: [...mentions] } : {}) })
-            if (!started || generation !== epoch) throw new Error('Transport changed during send')
-            return wire({ id: messageId(sent.id), chatId: jid, sender: bot, text: content.text, fromMe: true }, bot)
+            const sent = (id: string, text: string, attached?: TransportMedia, snapshot?: Pick<TransportMedia, 'kind' | 'mimetype'>) => {
+                assertGeneration(generation)
+                return wire({ id, chatId: jid, sender: bot, text, fromMe: true, media: attached }, generation, snapshot)
+            }
+            if (typeof content.text === 'string' && onlyFields(content, ['text', 'mentions', 'isResponse'])) {
+                const text = content.text
+                return sent((await adapter.sendText({ ...delivery, text })).id, text)
+            }
+            if (content.interactive && onlyFields(content, ['interactive', 'mentions', 'isResponse'])) {
+                if (!adapter.sendInteractive) throw new TransportUnsupportedError('interactive send')
+                const request = interactive(content.interactive)
+                return sent((await adapter.sendInteractive({ ...delivery, ...request })).id, request.text)
+            }
+            const kind = (Object.keys(mediaFields) as TransportMediaKind[]).find(field => field in content)
+            if (!kind || !onlyFields(content, [kind, 'caption', 'mimetype', 'fileName', 'mentions', 'isResponse'])) throw new TransportUnsupportedError('response payload')
+            if (!adapter.sendMedia) throw new TransportUnsupportedError('media send')
+            const { caption, mimetype, fileName } = content
+            if ([caption, mimetype, fileName].some(value => value !== undefined && typeof value !== 'string')) {
+                throw new TypeError('Invalid transport media response')
+            }
+            const receipt = await adapter.sendMedia({ ...delivery, kind, source: mediaSource(content[kind]!), caption, mimetype, fileName })
+            const attached = receipt.mediaId === undefined ? undefined : { id: receipt.mediaId, kind, mimetype, fileName }
+            return sent(receipt.id, caption ?? '', attached, { kind, mimetype })
         },
         async groupMetadata(jid: string) {
             if (!started) throw new Error('Transport is not connected')
             if (!adapter.groupMetadata) throw new TransportUnsupportedError('groupMetadata')
-            return groupWire(await adapter.groupMetadata(groupId(jid)), jid)
+            const generation = epoch
+            const snapshot = await adapter.groupMetadata(groupId(jid))
+            assertGeneration(generation)
+            return groupWire(snapshot, jid)
         },
         async groupParticipantsUpdate(jid: string, ids: string[], action: TransportParticipantAction) {
             if (!started) throw new Error('Transport is not connected')
             if (!adapter.groupParticipantsUpdate) throw new TransportUnsupportedError('groupParticipantsUpdate')
             if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !user.test(id)) || !['add','remove','promote','demote'].includes(action)) throw new TypeError('Invalid transport participant update')
-            try { await adapter.groupParticipantsUpdate(groupId(jid), [...ids], action); return [] } finally { invalidate(jid) }
+            const generation = epoch
+            try {
+                await adapter.groupParticipantsUpdate(groupId(jid), [...ids], action)
+                assertGeneration(generation)
+                return []
+            } finally { if (generation === epoch) invalidate(jid) }
         },
         async groupSettingUpdate(jid: string, setting: TransportGroupSetting) {
             if (!started) throw new Error('Transport is not connected')
             if (!adapter.groupSettingUpdate) throw new TransportUnsupportedError('groupSettingUpdate')
             if (!['announcement','not_announcement','locked','unlocked'].includes(setting)) throw new TypeError('Invalid transport group setting')
-            try { await adapter.groupSettingUpdate(groupId(jid), setting) } finally { invalidate(jid) }
+            const generation = epoch
+            try {
+                await adapter.groupSettingUpdate(groupId(jid), setting)
+                assertGeneration(generation)
+            } finally { if (generation === epoch) invalidate(jid) }
         },
         async groupInviteCode(jid: string) {
             if (!started) throw new Error('Transport is not connected')
             if (!adapter.groupInviteCode) throw new TransportUnsupportedError('groupInviteCode')
-            return adapter.groupInviteCode(groupId(jid))
+            const generation = epoch
+            const code = await adapter.groupInviteCode(groupId(jid))
+            assertGeneration(generation)
+            if (code !== undefined && (typeof code !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(code))) throw new TypeError('Invalid transport group invite code')
+            return code
         },
         async relayMessage() { throw new TransportUnsupportedError('relayMessage') },
         async updateMediaMessage() { throw new TransportUnsupportedError('updateMediaMessage') },
@@ -116,11 +296,11 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             const ingress: TransportIngress = Object.freeze({
                 async receive(message: TransportMessage) {
                     if (!active()) return
-                    await app.handle(wire(message, bot), facade)
+                    await app.handle(wire(message, token), facade)
                 },
                 async receiveBatch(messages: readonly TransportMessage[]) {
                     if (!active()) return
-                    const batch = messages.map(message => wire(message, bot))
+                    const batch = messages.map(message => wire(message, token))
                     const consumed = new Set<number>()
                     let index = 0
                     const scan = () => {
@@ -133,7 +313,8 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
                 },
                 reaction(event: TransportReaction) {
                     if (!active()) return
-                    const raw = wire(event, bot)
+                    const raw = wire(event, token)
+                    normalizedContent.set(raw, { type: 'reactionMessage', text: '' })
                     raw.message = { reactionMessage: { key: { remoteJid: event.chatId, id: messageId(event.targetId) }, text: event.text } }
                     conversations(app).deliver(raw)
                     app.emit('reaction', { chatId: event.chatId, messageId: event.targetId, text: event.text })

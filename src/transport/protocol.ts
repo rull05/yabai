@@ -38,7 +38,7 @@ export let areJidsSameUser: ProtocolCodec['areJidsSameUser'] = (a, b) => {
     const first = decode(a), second = decode(b)
     return !!first && !!second && first.user === second.user
 }
-export let getContentType: ProtocolCodec['getContentType'] = message => Object.keys(message ?? {}).find(key => key === 'conversation' || key === 'reactionMessage' || key === 'extendedTextMessage')
+export let getContentType: ProtocolCodec['getContentType'] = message => Object.keys(message ?? {}).find(key => key === 'conversation' || key.endsWith('Message'))
 export let normalizeMessageContent: ProtocolCodec['normalizeMessageContent'] = message => message ?? undefined
 export let generateMessageIDV2: ProtocolCodec['generateMessageIDV2'] = () => randomBytes(16).toString('hex')
 export let downloadMediaMessage: ProtocolCodec['downloadMediaMessage'] = async () => { throw new Error('Media download requires a native transport') }

@@ -1,10 +1,12 @@
-# Transport — Core Independence (v1.17.1)
+# Transport — Adapter Contract (v1.17.2 candidate)
 
 ## Status
 
+v1.17.2 adds normalized quotes, mentions, media and selections. Optional operations cover media upload and download, button/list sends, message mutations and forwarding. Text-only adapters need no changes. Normalized content is read from its own envelope rather than through the legacy Baileys codec; existing native callers retain their compatibility path. Native adapter extraction and live verification belong to v1.17.3.
+
 v1.17.0 introduced a portable runtime and normalized WhatsApp adapter contract. v1.17.1 replaces transitive Baileys imports in the portable **source and declaration graph** with Yabai-owned types. The existing root still initializes native Baileys support. The `yabai/core` and `yabai/transport` entry points need neither Baileys runtime code nor its declarations for the supported normalized operations. Yabai remains WhatsApp-specific: canonical JIDs, PN/LID aliases, groups and participants are intentionally retained. The goal is library independence, not Telegram/Discord portability.
 
-The core now owns `MessageEnvelope`, `MessageKey`, `MessageBody`, `MessagePart`, `MessageContent`, `MessageSendOptions`, `GroupMetadata`, `GroupParticipantData`, `RuntimeConnection` and `RuntimeConnectionLifecycle`. The bridge constructs these without pretending they are `WASocket` or `WAMessage`. Native SDK type references and conversions remain confined to native adapter/auth modules. The legacy codec registration remains a process-local compatibility mechanism; a complete neutral media/response contract and adapter-owned native behavior are subsequent work. No alternative real WhatsApp adapter is shipped yet.
+The core now owns `MessageEnvelope`, `MessageKey`, `MessageBody`, `MessagePart`, `MessageContent`, `MessageSendOptions`, `GroupMetadata`, `GroupParticipantData`, `RuntimeConnection` and `RuntimeConnectionLifecycle`. The bridge constructs these without pretending they are `WASocket` or `WAMessage`. Native SDK type references and conversions remain confined to native adapter/auth modules. The legacy codec registration remains a process-local compatibility mechanism; normalized traffic no longer uses it to decode message content, and adapter-owned native behavior remains subsequent work. No alternative real WhatsApp adapter is shipped yet.
 
 ## Entry points
 
@@ -57,8 +59,11 @@ Adapters own their authentication, transport resources, event normalization and 
 | Group add/remove/promote/demote | Optional `groupParticipantsUpdate` | Existing |
 | Group settings and invite code | Optional methods | Existing |
 | Inbound reactions and membership | `reaction` / `membership` | Existing |
-| Incoming quoted/media/button payloads | Not yet normalized | Existing native behavior |
-| Media send/download, edit, pin, delete, outgoing reaction, forwarding | Unsupported | Existing native behavior |
+| Incoming quoted text/media, mentions and button/list selections | Optional fields in normalized ingress | Existing native behavior |
+| Media send/download | Optional `sendMedia` and `downloadMedia` | Existing native behavior |
+| Outbound button/list choices | Optional `sendInteractive` | Existing native payload path |
+| Edit, pin/unpin, delete and outgoing reaction | Optional `mutateMessage` | Existing native behavior |
+| Forward | Optional `forwardMessage`; unchanged messages only | Existing native behavior |
 | Native pairing, socket, auth API | Unsupported | Existing |
 
 Unsupported operations throw `TransportUnsupportedError` at the bridge boundary. Existing boolean moderation convenience methods can translate a thrown backend failure to `false`. Do not return fabricated group state or successful receipts for unsupported operations. The core `ctx.conn`, `app.connection.connection`, and `YabaiMessage.webMessage` are now typed as Yabai-owned interfaces, not native SDK objects. `app.baileys` remains a deprecated alias of `app.connection` for migration. `app.transportInfo` and the optional `manifest.transport` expose only the normalized adapter name and implemented capability categories. Legacy manifest output is unchanged except for the framework version.
@@ -70,7 +75,7 @@ Unsupported operations throw `TransportUnsupportedError` at the bridge boundary.
 - Native-only socket operations use `getBaileysSocket(app)` from `yabai/baileys`. It returns `null` while disconnected, rejects normalized transports and rejects custom connection objects not issued by the native adapter. `isBaileysSocket(conn)` narrows a connection to the native `WASocket` type when the native adapter issued it. Native SDK methods are not type-erased into portable contexts.
 - The root `yabai` still exports the native `AuthState` type. `yabai/core` retains an opaque legacy-auth compatibility type (`state: unknown`), not a portable authentication implementation. Adapters own authentication. `YabaiConfig` retains opaque extension options, but native SDK-specific option checking is no longer inferred from the core; explicitly type native configuration at the adapter boundary. Do not supply `auth` through config extensions.
 - `YabaiWASocket`, `BaileysConnection`, and `BaileysConnectedCallback` remain compatibility aliases to the owned shared interfaces. Native-specific fields previously inferred through these types must be migrated. Native-only code should import SDK types only within adapter-specific modules.
-- Media payload extensions are opaque in `MessageContent`; this is a transitional compatibility interface, not a complete capability-safe response union. Unsupported normalized operations still reject rather than emulate native functionality. Full media/capability typing is planned for 1.17.2.
+- Media payload extensions are opaque in `MessageContent`; this is a transitional compatibility interface, not a complete capability-safe response union. In 1.17.2, normalized adapters receive typed requests from the bridge; unknown native payload fields still reject on the normalized path.
 
 ```ts
 import { Yabai } from 'yabai'
@@ -82,6 +87,16 @@ function nativeSocket(app: Yabai) {
 }
 ```
 
+## Using the v1.17.2 contract
+
+- **Text and selections.** Continue to supply `TransportMessage.text` as text or a media caption (use `''` when absent). An inbound `selection: { kind: 'button' | 'list', id }` uses the ID as message text for routing and conversation collectors; the original choice type is available on `ctx.selection`. A media snapshot and a selection cannot be combined.
+- **Quotes and mentions.** Set `quoted` to a one-level message snapshot from the same chat, with its own message ID, sender, and direction. Supply `mentions` as canonical user IDs. Full context exposes them via the existing quote and mention fields; basic Prism handlers still do not hydrate these fields.
+- **Media.** Use a `media: { kind, id, mimetype?, fileName?, animated?, viewOnce? }` snapshot. The ID is an adapter-owned reference, not a URL Yabai fetches. `ctx.media` exposes the metadata. `ctx.download()` requests a buffer; `ctx.download('stream')` requests a Node readable stream. `ctx.isDownloadable()` checks whether the normalized message has both a media reference and a download capability. Old references cannot be downloaded after reconnect. Adapters own byte limits, resource cleanup and media access policy.
+- **Responses.** Existing typed media fields (for example `ctx.reply({ image: bytes, caption: 'Receipt' })`) become a typed `TransportMediaSend` with one media source, the destination and optional quote/mentions. To download an outbound attachment later, return `mediaId` with the delivery receipt. Send choices with `ctx.send({ interactive: { kind: 'button', text: 'Confirm?', choices: [{ id: 'yes', title: 'Yes' }] } })`. IDs must be nonempty and unique. Adapters enforce their backend's limits on choices, MIME types and media sources.
+- **Message operations.** Edit, delete, react/unreact and pin/unpin map to discriminated `TransportMutation` requests. The adapter must honor the exact target, report unsupported variants and enforce live permissions. The bridge rejects cross-chat mutation targets and edits of incoming messages. Forwarding via `ctx.resend({}, { to })` sends the original message reference and returns a new envelope. Modifying forwards, forwarding view-once media, raw relays and arbitrary native send options are not supported by the portable path.
+- **Optional dependencies.** Passing a media source to an adapter does not require FFmpeg. The legacy `response()` conversion path still uses FFmpeg when needed; `fluent-ffmpeg` is now an optional dependency loaded only on conversion. Portable text and media pass-through work without it.
+- **Scope.** Capability names indicate the adapter implements the optional method, not that every chat or message permits the operation. Omitted operations throw `TransportUnsupportedError`; no text fallback or fabricated success is used. Transport-specific interruption of in-flight I/O, native codec ownership, and dedicated adapter packages are not part of this candidate.
+
 ## Identity, security and cache behavior
 
 - Use canonical numerical PN (`@s.whatsapp.net`), LID (`@lid`) and group (`@g.us`) JIDs. Device suffixes must be normalized by the adapter. A phone alias, when present, must be a PN and cannot contradict a primary PN. These are WhatsApp-specific normalized identifiers, not a general arbitrary chat-ID protocol.
@@ -89,7 +104,7 @@ function nativeSocket(app: Yabai) {
 - Group metadata requires valid unique primary/alternate identities and explicit roles. Conflicting participant aliases are rejected when group context is built. Group commands without sufficient metadata fail closed. Basic Prism commands do not fetch group metadata unnecessarily.
 - Normalized group caches are owned by the app. `useCaches` is unsupported for this mode. Call `invalidateGroup` whenever a group identity, role or metadata changes; `membership` and successful or failed group mutations also invalidate. Invalidated in-flight fetches cannot write stale results. Restart clears the cache. Previously hydrated execution snapshots are not revoked; critical long-running workflows must recheck permissions before mutations. The cache remains unbounded and event-driven, not a distributed authoritative permission database.
 - Keep inbound reaction IDs distinct and stable; collectors match actor, chat and target. Reaction removals do not resolve a waiting collector. `receiveBatch` preserves normal message order but permits matching collector answers to bypass blocked admission. Do not send duplicate ordinary messages unless the adapter deliberately accepts the existing duplicate-dispatch semantics.
-- Scheduler and managed shutdown retain their original guarantees; the normalized bridge does not extend standalone unscheduled execution draining. Adapter events after disconnect starts are ignored. Media capability normalization, auth lifecycle across real backend reconnects and arbitrary native socket compatibility remain unfinished.
+- Scheduler and managed shutdown retain their original guarantees. Adapter events after disconnect starts are ignored. Live authentication and native reconnect behavior remain unverified.
 
 ## Verification
 
@@ -111,8 +126,8 @@ npm audit --omit=dev
 
 ## Remaining Transport gates
 
-1. **1.17.1 — Core Independence:** owned compatibility types and neutral declaration closure implemented. Confirm full installed-dependency build and independent package consumer smoke before tagging.
-2. **1.17.2 — Adapter Contract:** replace remaining compatibility wire/facade assumptions with a complete WhatsApp-specific message, response, quoted/media and capability contract. Keep the portable APIs honest about unsupported operations; extract optional media integrations and make native codecs adapter-owned.
+1. **1.17.1 — Core Independence:** tagged on the repository; owned compatibility types and neutral declaration closure.
+2. **1.17.2 — Adapter Contract (candidate):** normalized media, interactive and message-operation contract; lazy optional legacy media conversion. The legacy facade remains for existing callers.
 3. **1.17.3 — Adapter SDK:** migrate Baileys onto the same contract, establish package boundaries, ship an in-memory test adapter and conformance suite, and validate controlled live native authentication, send/receive, metadata, logout, reconnect and shutdown. Verify independent installed consumer builds.
 4. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
 
@@ -124,3 +139,9 @@ Alternative WhatsApp libraries (wwebjs, Whatsmeow, official Cloud API where suit
 - TypeScript 5.8.3: `test:core` passed with Baileys absent and emitted 75 declaration files (including the consumer fixture) without native adapter/auth files or Baileys imports. A separate simulated consumer directory containing emitted declarations and Node typings, without Baileys, passed strict type-check and declaration emission with `skipLibCheck: false`.
 - Offline `npm ci` still fails on uncached `xtend@4.0.2`; native SDK/database typings are unavailable. Full project build, type and declaration checks with the actual TypeScript 7 dependencies, real package installs, scaffold gate, audit and live WhatsApp integration remain local verification gates. Source outside the native adapter/auth modules passed the core-only compiler using recreated dependency declarations. No mock dependencies are shipped.
 - Synthetic transport benchmark (Node v22.16.0; 5 × 5,000 messages, mock dependencies, native codec installed): private hit 31.551 vs 38.322 µs, group hit 83.329 vs 83.930 µs, group miss 2.734 vs 3.677 µs (native-shaped vs normalized). Single-run medians do not prove a performance regression or improvement compared with other environments. Both paths share the same engine.
+
+### Candidate evidence (1.17.2)
+
+- Node v24.22.2, installed dependencies: 242 runtime tests passed, including normalized media/selection contracts and native coexistence. TypeScript build, type assertions and declaration emission passed. The portable declaration graph has 76 files and no Baileys imports.
+- Fresh consumer installation with optional dependencies omitted ran portable text and media with neither Baileys nor `fluent-ffmpeg` installed. Strict consumer declarations and all four scaffold smoke builds passed. Full and production-only npm audits both reported zero known vulnerabilities.
+- The synthetic compiled/Prism benchmark (5 rounds of 5,000 messages, no network) measured tagged v1.17.1 → candidate normalized medians of 70.25 → 36.08 µs for private hits, 62.16 → 77.96 µs for group hits, and 2.71 → 2.79 µs for group misses. Native-shaped control timings also varied substantially between runs; these figures do not establish a speedup or regression. Live WhatsApp behavior was not exercised.

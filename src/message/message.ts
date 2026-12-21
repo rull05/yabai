@@ -1,6 +1,8 @@
 import { captureSource, copySource } from './conversation-source.js'
 import { traceSpan, traceDetail } from '../trace.js'
-import { Transform } from 'node:stream'
+import { PassThrough, Readable, pipeline, type Transform } from 'node:stream'
+import { normalizedContent } from '../transport/envelope.js'
+import type { TransportMedia, TransportSelection } from '../transport/contract.js'
 
 import type { MessageContent, MessageRelayOptions, MessageSendOptions, MessageBody, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
 import { areJidsSameUser, downloadMediaMessage, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
@@ -40,6 +42,8 @@ type DownloadResult<T extends DownloadType> = T extends 'buffer' ? Buffer : Tran
 
 /** Internal lightweight routing envelope; no participant or quoted-message construction. */
 export function readMessageEnvelope(webMessage: MessageEnvelope) {
+  const normalized = normalizedContent.get(webMessage)
+  if (normalized) return { message: webMessage.message!, text: normalized.text }
   const message = normalizeMessageContent(webMessage.message)!
   return { message, text: getMessageText(message) }
 }
@@ -134,13 +138,14 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     }
 
     const { message, text } = envelope ?? readMessageEnvelope(webMessage)
-    const type = getContentType(message) as MessageObjectKeys
+    const normalized = normalizedContent.get(webMessage)
+    const type = normalized?.type ?? getContentType(message) as MessageObjectKeys
     const innerMessage = getInnerMessage(message!, type as MessageObjectKeys)
 
     this.message = message!
     this.type = (type || '') as MessageObjectKeys
     this.msg = innerMessage
-    this.mimetype = getMimetype(this.message)
+    this.mimetype = normalized ? normalized.mimetype ?? '' : getMimetype(this.message)
     if (!deferred) {
       this.quoted = this.parseQuoted(innerMessage)
       this.mentions = this.getMentions(innerMessage)
@@ -213,6 +218,13 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     }> = {},
     options: Prettify<MessageRelayOptions & { to?: string }> = {},
   ) {
+    if (this._yabai.transportInfo) {
+      const forward = normalizedContent.get(this.webMessage)?.forward
+      if (!forward || Object.keys(modify).length || Object.keys(options).some(key => key !== 'to')) {
+        throw new TransportUnsupportedError('forward with these options')
+      }
+      return traceSpan('send', () => forward(options.to ?? this.webMessage.key.remoteJid!))
+    }
     const target = this.clone()
     const serialized = target.serialize()
 
@@ -246,15 +258,34 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     })
   }
 
+  /** Metadata supplied by a normalized adapter; no native SDK objects. */
+  get media(): TransportMedia | undefined { return normalizedContent.get(this.webMessage)?.media }
+  get selection(): TransportSelection | undefined { return normalizedContent.get(this.webMessage)?.selection }
+
   isDownloadable(): boolean {
+    const normalized = normalizedContent.get(this.webMessage)
+    if (normalized) return normalized.download !== undefined
     return isDownloadableType(this.type, DOWNLOADABLE_MESSAGE)
   }
 
   async download<Type extends DownloadType = 'buffer'>(
     type?: Type,
   ): Promise<DownloadResult<Type>> {
-    if (this._yabai.transportInfo) throw new TransportUnsupportedError('media download')
-    const t = (type ?? 'buffer') as DownloadType
+    const t = type ?? 'buffer'
+    if (t !== 'buffer' && t !== 'stream') throw new TypeError('Invalid media download mode')
+    if (this._yabai.transportInfo) {
+      const download = normalizedContent.get(this.webMessage)?.download
+      if (!download) throw new TransportUnsupportedError('media download')
+      const result = await download(t)
+      if (t === 'buffer' && Buffer.isBuffer(result)) return result as DownloadResult<Type>
+      if (t === 'stream' && result instanceof Readable) {
+        const output = new PassThrough()
+        pipeline(result, output, () => { /* pipeline forwards stream errors to the returned stream */ })
+        return output as DownloadResult<Type>
+      }
+      if (result instanceof Readable) result.destroy()
+      throw new TypeError('Invalid transport media download result')
+    }
 
     if (t === 'stream') {
       const res = await downloadMediaMessage(
@@ -441,6 +472,10 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
    * message, so it's a hot path.
    */
   private parseQuoted(innerMessage: ReturnType<typeof getInnerMessage>) {
+    const normalized = normalizedContent.get(this.webMessage)
+    if (normalized) {
+      return normalized.quoted ? YabaiMessage.create(this._yabai, normalized.quoted, this._conn) : null
+    }
     let quoted: AnyYabaiMessage | null = null
     const contextInfo = getContextInfo(innerMessage)
     if (contextInfo) {

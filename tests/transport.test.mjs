@@ -164,3 +164,108 @@ test('stop while startup is pending invalidates ingress and cannot publish a sta
     await Promise.all([starting, stopping]); assert.equal(stops, 1); assert.equal(f.app.baileys.connection, null)
     await ingress.receive(msg('!ping')); assert.equal(f.sent.length, 0)
 })
+
+test('normalized quoted media, mentions and selections use the same command and collector paths', async () => {
+    const { Readable } = await import('node:stream')
+    const { text } = await import('node:stream/consumers')
+    const downloads = [], seen = []
+    const f = fixture({
+        async downloadMedia(request) {
+            downloads.push(request)
+            return request.mode === 'buffer' ? Buffer.from('data') : Readable.from(['data'])
+        },
+    })
+    let saved
+    f.app.prism().compile()
+        .register(new Command().name('inspect').action(async ctx => {
+            saved = ctx.quoted
+            seen.push([ctx.mentions[0].id, saved.sender.id, saved.type, saved.text, saved.mimetype, saved.media.fileName, saved.isDownloadable()])
+            seen.push(String(await saved.download()), await text(await saved.download('stream')))
+        }))
+        .register(new Command().name('choose').requires('basic').action(async ({ conversation }) => {
+            seen.push(await conversation.waitFor({ timeout: 500 }))
+        }))
+    await f.app.run()
+    try {
+        await f.ingress.receive({ ...msg('!inspect', alice, group), mentions: [bob.id],
+            quoted: { id: 'quoted', sender: bob, text: 'caption', media: { id: 'blob', kind: 'document', mimetype: 'text/plain', fileName: 'hello.txt' } },
+        })
+        await f.ingress.receiveBatch([msg('!choose', alice, group), { ...msg('', alice, group), selection: { kind: 'button', id: 'yes' } }])
+        assert.deepEqual(seen, [[bob.id, bob.id, 'documentMessage', 'caption', 'text/plain', 'hello.txt', true], 'data', 'data', 'yes'])
+        assert.deepEqual(downloads.map(request => [request.chatId, request.messageId, request.media.id, request.mode]),
+            [[group, 'quoted', 'blob', 'buffer'], [group, 'quoted', 'blob', 'stream']])
+    } finally { await f.app.stop() }
+    await f.app.run()
+    try { await assert.rejects(saved.download(), /Transport changed/) }
+    finally { await f.app.stop() }
+})
+
+test('media, interactive and mutation responses reach optional capabilities with neutral data', async () => {
+    const media = [], widgets = [], mutations = [], forwards = []
+    const f = fixture({
+        async sendMedia(request) { media.push(request); return { id: 'photo', mediaId: 'asset' } },
+        async sendInteractive(request) { widgets.push(request); return { id: 'widget' } },
+        async mutateMessage(request) { mutations.push(request); return { id: 'mutation' } },
+        async forwardMessage(request) { forwards.push(request); return { id: 'copy' } },
+    })
+    const errors = [], output = []
+    f.app.prism().register(new Command().name('ops').requires('basic').onError((_, error) => { errors.push(error) })
+        .action(async ctx => {
+            const photo = await ctx.reply({ image: Buffer.from('image'), caption: 'Hi @100', mimetype: 'image/png' })
+            output.push(photo.key.id, photo.media.id, photo.mimetype)
+            const widget = await ctx.send({ interactive: { kind: 'list', text: 'Choose', choices: [{ id: 'a', title: 'First' }] } })
+            output.push(widget.key.id)
+            await ctx.react('👍')
+            await ctx.unreact()
+            await ctx.pin(86400)
+            await ctx.unpin()
+            await ctx.delete()
+            await photo.edit('new')
+            output.push((await ctx.resend({}, { to: bob.id })).key.id)
+            await assert.rejects(ctx.edit('foreign'), /Cannot edit/)
+            await assert.rejects(ctx.reply({ text: 'cross' }, { to: bob.id }), TransportUnsupportedError)
+            await assert.rejects(ctx.send({ image: Buffer.from('x'), text: 'ambiguous' }), TransportUnsupportedError)
+            await assert.rejects(ctx.send({ interactive: { kind: 'list', text: 'Bad', choices: [{ id: 'a', title: 'One' }, { id: 'a', title: 'Two' }] } }), /Invalid transport interactive choice/)
+        }))
+    await f.app.run()
+    try {
+        const incoming = msg('!ops', alice, group)
+        await f.ingress.receive(incoming)
+        assert.deepEqual(errors, [])
+        assert.deepEqual(output, ['photo', 'asset', 'image/png', 'widget', 'copy'])
+        assert.equal(f.fetches, 1) // The error hook requires hydrated group context.
+        assert.deepEqual(f.app.transportInfo.capabilities, ['text', 'groupMetadata', 'groupParticipants', 'mediaSend', 'interactiveSend', 'messageMutation', 'forward'])
+        assert.deepEqual(media.map(x => [x.chatId, x.quoteId, x.mentions, x.kind, x.source.toString()]), [[group, incoming.id, [alice.phone], 'image', 'image']])
+        assert.deepEqual(widgets, [{ chatId: group, kind: 'list', text: 'Choose', choices: [{ id: 'a', title: 'First' }] }])
+        assert.deepEqual(mutations.map(x => [x.kind, x.participantId, x.messageId, x.text ?? x.duration]), [
+            ['reaction', alice.id, incoming.id, '👍'], ['reaction', alice.id, incoming.id, ''],
+            ['pin', alice.id, incoming.id, 86400], ['unpin', alice.id, incoming.id, undefined],
+            ['delete', alice.id, incoming.id, undefined], ['edit', bot.id, 'photo', 'new'],
+        ])
+        assert.deepEqual(forwards, [{ chatId: bob.id, source: { chatId: group, messageId: incoming.id, fromMe: false, participantId: alice.id } }])
+    } finally { await f.app.stop() }
+})
+
+test('unsupported and malformed capabilities fail before dispatch or mutation', async () => {
+    assert.throws(() => fixture({ sendMedia: true }), /Invalid transport capability/)
+    const f = fixture()
+    let executions = 0
+    f.app.prism().register(new Command().name('ping').requires('basic').action(async ctx => {
+        executions++
+        await assert.rejects(ctx.download(), TransportUnsupportedError)
+        await assert.rejects(ctx.react('👍'), TransportUnsupportedError)
+        await assert.rejects(ctx.resend(), TransportUnsupportedError)
+        await assert.rejects(ctx.send({ interactive: { kind: 'button', text: 'Pick', choices: [{ id: 'a', title: 'A' }] } }), TransportUnsupportedError)
+    }))
+    await f.app.run()
+    try {
+        const ping = msg('!ping')
+        await assert.rejects(f.ingress.receive({ ...ping, media: { id: '', kind: 'image' } }), /Invalid transport message ID/)
+        await assert.rejects(f.ingress.receiveBatch([ping, { ...ping, mentions: ['invalid'] }]), /Invalid transport mentions/)
+        await assert.rejects(f.ingress.receive({ ...ping, quoted: { ...msg('', bob), sender: bob } }), /Private chat and sender identity disagree/)
+        assert.equal(executions, 0)
+        await f.ingress.receive(ping)
+        assert.equal(executions, 1)
+        assert.deepEqual(f.sent, [])
+    } finally { await f.app.stop() }
+})
