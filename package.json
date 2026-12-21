@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -23,7 +23,8 @@
     "benchmark:parser": "npm run build && node benchmarks/parser.mjs",
     "benchmark:compiler": "npm run build && node benchmarks/compiler.mjs",
     "benchmark:prism": "npm run build && node benchmarks/prism.mjs",
-    "benchmark:trace": "npm run build && node benchmarks/trace.mjs"
+    "benchmark:trace": "npm run build && node benchmarks/trace.mjs",
+    "benchmark:scheduler": "npm run build && node benchmarks/scheduler.mjs"
   },
   "repository": {
     "type": "git",

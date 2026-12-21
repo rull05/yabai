@@ -23,11 +23,12 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.10.0 | Lexer and argument grammar | Quotes, escapes, variadics, rest and repeated flags; source positions; parser/validation separation |
 | 1.11.0 | Execution compiler | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |
 | 1.12.0 | Prism — context dependencies and lazy resolution | Lightweight envelopes, explicit requirements, no unnecessary metadata requests; conservative optional inference |
-| 1.13.0 | Trace — structured observability (candidate) | Structured stage timings and correlation, low disabled overhead, privacy-safe default fields |
-| 1.14.0 | Scheduler | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |
+| 1.13.0 | Trace — structured observability | Structured stage timings and correlation, low disabled overhead, privacy-safe default fields |
+| 1.14.0 | Scheduler (candidate) | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |
 | 1.15.0 | Events and conversations | Typed messaging events, isolated session state and collectors, timeout/cancellation; unrelated users unaffected |
 | 1.16.0 | Manifests and developer tooling | Introspection, help generation, CLI, project generator, minimal/standard/modular/monorepo starter templates |
 | 1.17.0 | Transport boundary | Core without Baileys dependencies, adapter capability declarations and conformance tests; alternative adapter prototypes |
+| 1.18.0 | Refinement and hardening (proposed) | Profile Trace/Prism, dependency audits, stress and real transport integration; finish deferred scheduler infrastructure |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
 
 Versions are milestones, not dates. Alternative transports require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.
@@ -73,4 +74,4 @@ Dependencies point from application to commands/modules to services/repositories
 
 Start from the previous tagged source archive where available. Produce a candidate ZIP and Git patch, record the baseline and limitations, and verify runtime tests, type assertions, full build, relevant integration/security tests and benchmarks before tagging. Never mark a mock-only build as stable. Include a migration note for changed behavior. Branch names use `develop/X.Y.Z`, tags use `vX.Y.Z`, and stable source archives use `yabai-vX.Y.Z-stable.zip` from `git archive`.
 
-For 1.5.0 see [Lifecycle and authorization](LIFECYCLE.md). For 1.6.0 see [Scoped lifecycle and command groups](SCOPE.md). For 1.7.0 see [Macros](MACROS.md). For 1.8.0 see [Plugins](PLUGINS.md). For 1.9.0 see [Named models and advanced schemas](MODELS.md). Next: 1.10.0, advanced argument grammar.
+For 1.5.0 see [Lifecycle and authorization](LIFECYCLE.md). For 1.6.0 see [Scoped lifecycle and command groups](SCOPE.md). For 1.7.0 see [Macros](MACROS.md). For 1.8.0 see [Plugins](PLUGINS.md). For 1.9.0 see [Named models and advanced schemas](MODELS.md). For 1.14.0 see [Scheduler](SCHEDULER.md). Next: 1.15.0, events and conversations.

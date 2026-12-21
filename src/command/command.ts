@@ -1,3 +1,4 @@
+import { ensureScheduler, getScheduler, hasScheduledAncestor, createConcurrencyPolicy, validateTimeout, isCancelled, type ConcurrencyOptions, type ConcurrencyPolicy } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
 import type { WASocket } from 'baileys'
 
@@ -206,6 +207,8 @@ export class Command<
     private earlyGuards: Guard<PolicyContext<Scope>>[] = []
     private resolvedGuards: Guard<YabaiContext<Scope, Metadata, Singleton>>[] = []
     private ratePolicies: RatePolicy[] = []
+    #concurrencyPolicies: ConcurrencyPolicy[] = []
+    #timeout?: number
     private finalizers: ((ctx: YabaiErrorContext<Scope, Metadata, Singleton>, outcome: ExecutionOutcome) => MaybePromise<void>)[] = []
 
     // ---------------------------------------------------------------------------
@@ -490,6 +493,18 @@ export class Command<
         return this
     }
 
+    /** Bound concurrent executions of this declaration and its descendants. */
+    concurrency(options: ConcurrencyOptions): this {
+        this.#concurrencyPolicies.push(createConcurrencyPolicy(options))
+        return this
+    }
+
+    /** Active execution deadline, inherited as the shortest applicable deadline. */
+    timeout(ms: number): this {
+        this.#timeout = validateTimeout(ms)
+        return this
+    }
+
     cooldown(options: CooldownOptions): this {
         return this.rateLimit({ ...options, limit: 1 })
     }
@@ -672,9 +687,9 @@ export class Command<
         if (this.#contextRequirement === 'groupMetadata') return Object.freeze({ requirement: 'groupMetadata', reason: 'explicit' })
         for (let current: AnyCommand | undefined = this.parent; current; current = current.parent) {
             if (current.#contextRequirement === 'groupMetadata') return Object.freeze({ requirement: 'groupMetadata', reason: 'inherited' })
-            if (current.earlyGuards.length || current.ratePolicies.length) return Object.freeze({ requirement: 'groupMetadata', reason: 'lifecycle' })
+            if (current.earlyGuards.length || current.ratePolicies.length || current.#concurrencyPolicies.some(policy => policy.scope !== 'global')) return Object.freeze({ requirement: 'groupMetadata', reason: 'lifecycle' })
         }
-        if (this.earlyGuards.length || this.resolvedGuards.length || this.ratePolicies.length || this.finalizers.length || this.#wrappers.length ||
+        if (this.earlyGuards.length || this.resolvedGuards.length || this.ratePolicies.length || this.#concurrencyPolicies.some(policy => policy.scope !== 'global') || this.finalizers.length || this.#wrappers.length ||
             this.#metadata.arguments.size || this.#metadata.options.size || Object.values(this.event).some(hooks => hooks?.length)) {
             return Object.freeze({ requirement: 'groupMetadata', reason: 'lifecycle' })
         }
@@ -806,6 +821,8 @@ export class Command<
                             if (value !== 'groupMetadata') throw new MacroError('INVALID_MACRO', 'Macro requirements may only request groupMetadata')
                             draft.requires(value)
                             break
+                        case 'concurrency': draft.concurrency(value as ConcurrencyOptions); break
+                        case 'timeout': draft.timeout(value as number); break
                         case 'rateLimit': draft.rateLimit(value as RateLimitOptions); break
                         case 'cooldown': draft.cooldown(value as CooldownOptions); break
                         case 'derive':
@@ -905,6 +922,8 @@ export class Command<
         this.earlyGuards.push(...cmd.earlyGuards)
         this.resolvedGuards.push(...cmd.resolvedGuards)
         this.ratePolicies.push(...cmd.ratePolicies)
+        this.#concurrencyPolicies.push(...cmd.#concurrencyPolicies)
+        if (cmd.#timeout !== undefined) this.#timeout = Math.min(this.#timeout ?? Infinity, cmd.#timeout)
         this.finalizers.push(...cmd.finalizers)
         this.markAllHooksDirty()
         // Keep the receiving store object stable; values are shared by reference, not deep-merged.
@@ -1197,6 +1216,23 @@ export class Command<
             if (typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) { traceStatus('skipped'); return }
             if (!target.acceptsScope(context.kind)) { traceStatus('skipped'); return }
         }
+        const policies: ConcurrencyPolicy[] = []
+        let timeout: number | undefined
+        for (let current: AnyCommand | undefined = target; current; current = current.parent) {
+            policies.push(...current.#concurrencyPolicies)
+            if (current.#timeout !== undefined) timeout = Math.min(timeout ?? Infinity, current.#timeout)
+        }
+        const existing = getScheduler(context.yabai)
+        if (policies.length || timeout !== undefined || existing?.enabled || hasScheduledAncestor(context.yabai)) {
+            await ensureScheduler(context.yabai).run(context, policies, timeout, async () => {
+                // Recheck ownership/scope after a queued wait; no admission grants authorization.
+                if ((typeof context.yabai?.isCommandAllowed === 'function' && !context.yabai.isCommandAllowed(target)) || !target.acceptsScope(context.kind)) { traceStatus('skipped'); return }
+                await this.executeAdmitted(target, context)
+            })
+        } else await this.executeAdmitted(target, context)
+    }
+
+    private async executeAdmitted(target: AnyCommand, context: AnyYabaiContext): Promise<void> {
         if (context.yabai?.executionMode === 'compiled') {
             traceDetail('compiled')
             await target.executionPlan().execute(context)
@@ -1211,7 +1247,7 @@ export class Command<
         for (let current: AnyCommand | undefined = this; current; current = current.parent) ancestors.unshift(current)
         return {
             getHooks: event => this.getHooks(event),
-            respond: (ctx, result) => traceSpan('response', () => this.maybeResponse(ctx, result)),
+            respond: (ctx, result) => isCancelled(ctx) ? Promise.resolve() : traceSpan('response', () => this.maybeResponse(ctx, result)),
             wrappers: [...this.#wrappers] as unknown as ExecutionAccess['wrappers'],
             earlyGuards: [...new Set(ancestors.flatMap(command => command.earlyGuards))],
             resolvedGuards: [...this.resolvedGuards] as unknown as ExecutionAccess['resolvedGuards'],

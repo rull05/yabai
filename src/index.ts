@@ -1,3 +1,4 @@
+export type { ConcurrencyScope, ConcurrencyOptions, SchedulerOptions, SchedulerStats } from './scheduler.js'
 export { TraceSubscriptions } from './trace.js'
 export type { TraceStage, TraceStatus, TraceDetail, TraceEvent, TraceObserver, TraceOptions, TraceStats } from './trace.js'
 export { ContextUnavailableError } from './command/prism.js'

@@ -1,3 +1,4 @@
+import { installSignal, checkCancellation } from '../scheduler.js'
 import { commandTokens, quoteCommandArgument } from '../utils/lexer.js'
 import { ExecutionError } from './control.js'
 import { extendContext } from './context-fields.js'
@@ -35,6 +36,7 @@ export function buildContext(
         options: {},
         subcommands: target.getSubcommands(),
     })
+    installSignal(context)
     extendContext(context, target.decorator)
     return context as unknown as AnyYabaiContext
 }
@@ -48,6 +50,7 @@ export function createRedirectFunction(
     access: RedirectAccess,
 ): YabaiContextRedirect {
     return async (targetCommand, modifications = {}) => {
+        checkCancellation(msg)
         // Keep the previous scope-mismatch no-op for compatibility; never execute the target.
         if (typeof yabai.isCommandAllowed === 'function' && !yabai.isCommandAllowed(targetCommand)) {
             throw new ExecutionError('INVALID_POLICY', 'Redirect target is outside the application policy tree')

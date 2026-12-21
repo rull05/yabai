@@ -1,3 +1,4 @@
+import { checkCancellation } from '../scheduler.js'
 import type { AnyYabaiContext, MaybePromise } from '../types/index.js'
 import { ExecutionError } from './control.js'
 
@@ -13,7 +14,7 @@ export function wrapActions(handlers: readonly Action[], wrappers: readonly Acti
         const next = () => {
             if (closed || pending) throw new ExecutionError('INVALID_WRAPPER', 'Action wrapper next() can only be called once during its invocation')
             // Assign pending before user code runs, and observe rejection even if a wrapper forgets to await it.
-            pending = Promise.resolve().then(() => inner(context))
+            pending = Promise.resolve().then(() => { checkCancellation(context); return inner(context) })
             void pending.catch(() => {})
             return pending
         }

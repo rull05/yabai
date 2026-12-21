@@ -1,3 +1,4 @@
+import { checkCancellation, cancellationReason } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus } from '../trace.js'
 import type { AnyCommand, AnyYabaiContext, AnyYabaiMessage, HookStore, MaybePromise } from '../types/index.js'
 import { isPlainObject } from '../utils/index.js'
@@ -38,12 +39,15 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
     const errors = [...(access.getHooks('error') ?? [])]
     const handlers = wrapActions([...(target.handler ?? [])], access.wrappers)
     try {
+        checkCancellation(context)
         resetValidation(context)
         if (access.earlyGuards.length) {
             const policyContext = Object.freeze({ kind: context.kind, sender: context.sender, chat: context.chat, key: context.key, text: context.text }) as PolicyContext
             const result = await traceControlSpan('guard', async () => {
                 for (const guard of access.earlyGuards) {
+                    checkCancellation(context)
                     const control = await checkGuard(guard, policyContext)
+                    checkCancellation(context)
                     if (control) return control
                 }
             })
@@ -60,13 +64,16 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
         if (access.resolvedGuards.length) {
             const result = await traceControlSpan(stage, async () => {
                 for (const guard of access.resolvedGuards) {
+                    checkCancellation(context)
                     const control = await checkGuard(guard, context)
+                    checkCancellation(context)
                     if (control) return control
                 }
             })
             if (result) { await finishControl(result); return }
         }
         stage = 'rateLimit'
+        checkCancellation(context)
         const rejected = access.policies.length ? traceControlSpan(stage, () => admitPolicies(access.policies, context)) : admitPolicies(access.policies, context)
         if (rejected) { await finishControl(rejected); return }
         stage = 'beforeAction'
@@ -80,7 +87,9 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
         const results: unknown[] = []
         const actionControl = await traceControlSpan(stage, async () => {
             for (const handler of handlers) {
+                checkCancellation(context)
                 const result = await handler(context)
+                checkCancellation(context)
                 if (isExecutionControl(result)) return result
                 await access.respond(context, result)
                 results.push(result)
@@ -92,16 +101,19 @@ export async function executeCommand(target: AnyCommand, context: AnyYabaiContex
             const control = await traceControlSpan(stage, async () => {
                 const ctxWithResult = Object.assign(context, { result: results })
                 for (const { fn } of after) {
+                    checkCancellation(context)
                     const result = await fn(ctxWithResult)
+                    checkCancellation(context)
                     if (isExecutionControl(result)) return result
                     await access.respond(context, result)
                 }
             })
             if (control) { await finishControl(control); return }
         }
+        checkCancellation(context)
         outcome = Object.freeze({ kind: 'completed', results: Object.freeze([...results]) })
     } catch (err) {
-        const error = normalizeError(err)
+        const error = normalizeError(cancellationReason(context, err))
         outcome = Object.freeze({ kind: 'failed', stage, error })
         traceStatus('error')
         await traceSpan('error', async () => {
@@ -154,7 +166,9 @@ export async function processHearsHooks(message: AnyYabaiMessage, hooks: HookSto
 }
 
 export async function runBeforeHook({ fn, subType }: HookStore['beforeHandle'][number], context: AnyYabaiContext): Promise<ExecutionControl | undefined> {
+    checkCancellation(context)
     const result = await fn(context)
+    checkCancellation(context)
     if (isExecutionControl(result)) return result
     if (!subType) {
         // Preserve legacy truthy before-hook cancellation. New guards are strict.

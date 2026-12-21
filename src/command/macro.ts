@@ -1,3 +1,4 @@
+import type { ConcurrencyOptions } from '../scheduler.js'
 import type {
     CommandMetadata, EmptySingleton, InferOptions, MaybePromise, ModelReference, ModelRegistry, ResolveModels, ReservedContextKey,
     SingletonBase, YabaiCommandAfterHandler, YabaiCommandHandler, YabaiCommandOnError,
@@ -23,6 +24,8 @@ export type MacroExpansion<S extends YabaiCommandScope, M extends CommandMetadat
     authorize?: Guard<YabaiContext<S, M, T>>
     rateLimit?: RateLimitOptions
     cooldown?: CooldownOptions
+    concurrency?: ConcurrencyOptions
+    timeout?: number
     onBeforeAction?: YabaiCommandHandler<S, M, T>
     onAfterAction?: YabaiCommandAfterHandler<S, M, T>
     onError?: YabaiCommandOnError<S, Error, M, T>
@@ -105,7 +108,7 @@ export class MacroError extends Error {
 }
 export type RuntimeMacro = (input: unknown) => object
 export type AppliedMacro = Readonly<{ factory: RuntimeMacro; input: unknown }>
-const EFFECTS = new Set(['configure', 'requires', 'decorator', 'state', 'arguments', 'options', 'derive', 'resolve', 'guard', 'authorize', 'rateLimit', 'cooldown', 'onBeforeAction', 'onAfterAction', 'onError', 'onFinally', 'category', 'tags'])
+const EFFECTS = new Set(['configure', 'requires', 'decorator', 'state', 'arguments', 'options', 'derive', 'resolve', 'guard', 'authorize', 'rateLimit', 'cooldown', 'concurrency', 'timeout', 'onBeforeAction', 'onAfterAction', 'onError', 'onFinally', 'category', 'tags'])
 export function macroEntries(value: unknown, label: string): [string, unknown][] {
     if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new MacroError('INVALID_MACRO', `${label} must be a plain object`)

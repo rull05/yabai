@@ -262,3 +262,18 @@ app.trace(trace => trace
 ```
 
 See [Trace documentation](docs/TRACE.md) for span categories, privacy, sampling, observer limits and telemetry integration.
+
+### Scheduler (v1.14.0)
+
+```ts
+app.scheduler({ limit: 32, maxQueue: 256, shutdown: 'drain' })
+    .command('work', seed => seed
+        .concurrency({ limit: 2, scope: 'chat', maxQueue: 10 })
+        .timeout(30_000)
+        .action(async ({ signal }) => {
+            signal.throwIfAborted()
+            return 'done'
+        }))
+```
+
+Opt into bounded matched-command execution, per-policy FIFO admission, cooperative deadlines and graceful shutdown. See [Scheduler](docs/SCHEDULER.md) for policy inheritance, cancellation, overload behavior and limitations.

@@ -1,3 +1,4 @@
+import { ensureScheduler, getScheduler, type SchedulerOptions, type SchedulerStats } from '../scheduler.js'
 import { EventEmitter } from 'node:events'
 import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
 
@@ -56,6 +57,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public readonly authState: MaybePromise<AuthState>
 
   #trace?: TraceEngine
+  #schedulerStopping?: Promise<void>
   #executionMode: ExecutionMode = 'dynamic'
   #contextMode: ContextMode = 'eager'
   #registry: CommandRegistry
@@ -148,6 +150,10 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   disableTrace(): this { this.#trace = undefined; return this }
   getTraceStats(): TraceStats | undefined { return this.#trace?.stats }
 
+  /** Apply a bounded application-wide pool to all matched commands. */
+  scheduler(options: SchedulerOptions = {}): this { ensureScheduler(this).configure(options); return this }
+  getSchedulerStats(): SchedulerStats | undefined { return getScheduler(this)?.stats }
+
   get contextMode(): ContextMode { return this.#contextMode }
 
   useContextMode(mode: ContextMode): this {
@@ -234,6 +240,10 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   private async runInternal(cb?: BaileysConnectedCallback): Promise<void> {
+    if (this.#schedulerStopping) throw new Error('Scheduler is stopping')
+    const scheduler = getScheduler(this)
+    scheduler?.assertExternal()
+    scheduler?.reopen()
     if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.baileys.connect(cb)); return }
     await this.#application.run(commands => this.publish(commands), {
       connect: () => this.baileys.connect(cb), disconnect: () => this.baileys.disconnect(),
@@ -245,8 +255,21 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   private async stopInternal(err?: Error): Promise<void> {
-    if (!this.#application) { await traceSpan('transportDisconnect', () => this.baileys.disconnect(err)); return }
-    await this.#application.stop(() => this.baileys.disconnect(err))
+    this.#application?.assertExternal()
+    const scheduler = ensureScheduler(this)
+    scheduler.assertExternal()
+    if (this.#schedulerStopping) return this.#schedulerStopping
+    let resolve!: () => void, reject!: (error: unknown) => void
+    const task = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
+    this.#schedulerStopping = task.finally(() => { this.#schedulerStopping = undefined })
+    try {
+      scheduler.close()
+      const stopped = this.#application
+        ? this.#application.stop(async () => { await scheduler.drain(); await this.baileys.disconnect(err) })
+        : scheduler.drain().then(() => traceSpan('transportDisconnect', () => this.baileys.disconnect(err)))
+      void stopped.then(resolve, reject)
+    } catch (error) { reject(error) }
+    await this.#schedulerStopping
   }
 
   on<K extends keyof YabaiEventMap>(
