@@ -11,3 +11,5 @@ export function getBaileysSocket(app: Yabai<any, any>): WASocket | null {
     if (!isBaileysSocket(socket)) throw new Error('Connection was not created by the Baileys adapter')
     return socket
 }
+
+export { createBaileysTransport, type BaileysTransportOptions } from './normalized.js'

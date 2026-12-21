@@ -37,6 +37,7 @@ export type Instance = {
 export const buildAdapter = (
   instance: Instance,
   createSocket: typeof makeWASocket = makeWASocket,
+  observeSocket?: (socket: WASocket, active: () => boolean) => void,
 ): RuntimeConnectionLifecycle => {
   let generation = 0
   let pending: Promise<void> | undefined
@@ -104,7 +105,7 @@ export const buildAdapter = (
               attempts = 0
               instance.emit('start', conn)
               try {
-                const groups = await conn.groupFetchAllParticipating()
+                const groups = observeSocket ? {} : await conn.groupFetchAllParticipating()
                 if (active()) {
                   for (const [jid, metadata] of Object.entries(groups)) instance.caches.groups.set(jid, metadata as unknown as CoreGroupMetadata)
                 }
@@ -149,6 +150,11 @@ export const buildAdapter = (
           if (!active()) return
           try { await saveCreds() } catch (err) { report('creds.update', err) }
         })
+        if (observeSocket) {
+          observeSocket(conn, active)
+          return
+        }
+
         conn.ev.on('messages.upsert', async event => {
           if (!active() || event.type !== 'notify') return
           const registry = conversations(instance)

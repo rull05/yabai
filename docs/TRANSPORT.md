@@ -1,10 +1,10 @@
-# Transport — Adapter SDK (v1.17.3 development)
+# Transport — Normalized Baileys (v1.17.4 development)
 
 ## Status
 
-The v1.17.3 development branch adds the standalone [memory adapter](../packages/adapter-memory/README.md) and a [reusable transport conformance suite](../tests/conformance/transport.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. Native Baileys migration onto this contract and live WhatsApp checks are still open.
+The tagged v1.17.3 release adds the standalone [memory adapter](../packages/adapter-memory/README.md) and a [reusable transport conformance suite](../tests/conformance/transport.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. v1.17.4 begins the native migration through an opt-in factory; live WhatsApp checks are still open.
 
-v1.17.2 adds normalized quotes, mentions, media and selections. Optional operations cover media upload and download, button/list sends, message mutations and forwarding. Text-only adapters need no changes. Normalized content is read from its own envelope rather than through the legacy Baileys codec; existing native callers retain their compatibility path. Native adapter extraction and live verification belong to v1.17.3.
+v1.17.2 adds normalized quotes, mentions, media and selections. Optional operations cover media upload and download, button/list sends, message mutations and forwarding. Text-only adapters need no changes. Normalized content is read from its own envelope rather than through the legacy Baileys codec; existing native callers retain their compatibility path. Native migration continues in v1.17.4.
 
 v1.17.0 introduced a portable runtime and normalized WhatsApp adapter contract. v1.17.1 replaces transitive Baileys imports in the portable **source and declaration graph** with Yabai-owned types. The existing root still initializes native Baileys support. The `yabai/core` and `yabai/transport` entry points need neither Baileys runtime code nor its declarations for the supported normalized operations. Yabai remains WhatsApp-specific: canonical JIDs, PN/LID aliases, groups and participants are intentionally retained. The goal is library independence, not Telegram/Discord portability.
 
@@ -49,6 +49,31 @@ await app.stop()
 ```
 
 Adapters own their authentication, transport resources, event normalization and trusted identity mapping. `identity` is snapshotted when the app is constructed; create a new app if the authenticated account changes. The constructor rejects mixing native authentication and a normalized adapter. `start(ingress)` must resolve once ready and must not await ingestion inside startup. Deliver messages after `app.run()` settles (managed startup does not admit messages before it finishes). `stop()` must be idempotent, settle its own resources, and may be called following partial startup failure. A stop requested while start is pending waits for start to settle; there is no forced interruption of a hung transport start. Failed cleanup blocks restart until successful cleanup (managed application phase rules also apply). Old-generation callbacks are ignored. Adapters must not reuse a live instance across applications.
+
+## Opt-in normalized Baileys
+
+```ts
+import { Yabai } from 'yabai/core'
+import { createBaileysTransport } from 'yabai/baileys'
+import { useMultiFileAuthState } from 'baileys'
+
+const auth = await useMultiFileAuthState('auth_info')
+const transport = createBaileysTransport({
+    auth,
+    // Set the exact canonical PN or LID of the account you intend to pair.
+    identity: { id: '628123456789@s.whatsapp.net' },
+})
+const app = new Yabai({ transport }).usePrefix('!')
+    .command('ping', c => c.action('pong'))
+
+await app.run()
+```
+
+The factory waits for the socket to open and verifies the configured identity against the account reported by Baileys. If the identity includes a phone alias, both IDs must match. The initial connection has an optional `startupTimeout` (defaults to two minutes). On reconnect, the adapter verifies identity again and invalidates the core group cache. For logout cleanup, supply `removeCreds` through your auth provider if needed; use `app.stop()` between runs.
+
+This path normalizes text, mentions, button/list selections, incoming reactions and group snapshots. Text replies quote the original native message while it remains in the bounded, per-connection cache (1,024 entries). Missing quotes reject explicitly. Inbound protocol edits, media, quoted-message hydration, and outbound media, interactive sends and message mutations are not implemented on this adapter yet. Use the legacy entry for those operations. Group moderation checks the per-participant status returned by Baileys; some changes can already have happened if the server reports a partial failure.
+
+Verification uses synthetic sockets through the public factory and core application. It exercises batching, reconnect, logout, startup failures, permission cache invalidation and shutdown, without credentials. This is not live WhatsApp verification or an independently published native adapter.
 
 ## Capability matrix
 
@@ -130,8 +155,9 @@ npm audit --omit=dev
 
 1. **1.17.1 — Core Independence:** tagged on the repository; owned compatibility types and neutral declaration closure.
 2. **1.17.2 — Adapter Contract (tagged):** normalized media, interactive and message-operation contract; lazy optional legacy media conversion. The legacy facade remains for existing callers.
-3. **1.17.3 — Adapter SDK (in development):** memory adapter, reusable conformance and independent consumer install implemented. Migrate Baileys onto the same contract and validate controlled live native authentication, send/receive, metadata, logout, reconnect and shutdown before claiming live support for the new boundary.
-4. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
+3. **1.17.3 — Adapter SDK (tagged):** memory adapter, reusable conformance and independent consumer install.
+4. **1.17.4 — Normalized Baileys (in development):** opt-in native text and group path over the adapter contract. Migration of remaining capabilities, native package extraction, and live verification are still open.
+5. **1.18.0 — Refinement:** production hardening, performance, dependency review and reliability before 2.0.0.
 
 Alternative WhatsApp libraries (wwebjs, Whatsmeow, official Cloud API where suitable) are future adapter opportunities, not requirements before v2.0.0. No Telegram/Discord or universal messaging expansion is in scope. Do not claim production support for an adapter without its own conformance and integration evidence.
 
