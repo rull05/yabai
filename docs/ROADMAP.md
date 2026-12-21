@@ -32,7 +32,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.17.1 | Core Independence (tagged) | Yabai-owned types, no Baileys declaration imports, core-only and independent consumer type gates |
 | 1.17.2 | [Adapter Contract](TRANSPORT.md) (tagged) | Neutral media, quotes, selections and message operations; optional legacy converter; native migration remains in Adapter SDK |
 | 1.17.3 | Adapter SDK (tagged) | Memory adapter, conformance and independent package install |
-| 1.17.4 | [Normalized Baileys](TRANSPORT.md) (in development) | Opt-in normalized text and group transport; native package extraction and live verification pending |
+| 1.17.4 | [Normalized Baileys](TRANSPORT.md) (tagged) | Opt-in normalized text and group transport |
+| 1.17.5 | Native media and message operations (in development) | Native media upload/download, mutations and forwarding; package extraction and live verification pending |
 | 1.18.0 | Refinement and hardening (proposed) | Profile Trace/Prism, dependency audits, stress and real transport integration; finish deferred scheduler infrastructure |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
 

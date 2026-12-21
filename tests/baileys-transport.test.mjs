@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import { text } from 'node:stream/consumers'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { setImmediate as tick, setTimeout as delay } from 'node:timers/promises'
@@ -10,7 +12,7 @@ const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }
 const group = '123@g.us'
 function fixture(options = {}) {
-    const sockets = [], sent = [], ops = []
+    const sockets = [], sent = [], ops = [], downloads = []
     let removed = 0, saves = 0, role = 'admin', operationStatus = '200'
     const auth = { state: { creds: {}, keys: {} }, async saveCreds() { saves++ }, async removeCreds() { removed++ } }
     const adapter = createBaileysTransport({ identity: bot, auth, startupTimeout: 1500, ...options }, ({ logger }) => {
@@ -20,7 +22,9 @@ function fixture(options = {}) {
             end() { socket.ended = true },
             async sendMessage(jid, message, opts) {
                 sent.push({ jid, message, quote: opts?.quoted })
-                return { key: { remoteJid: jid, fromMe: true, id: `out-${sent.length}` }, message: { conversation: message.text } }
+                return { key: { remoteJid: jid, fromMe: true, id: `out-${sent.length}` },
+                    message: message.image ? { imageMessage: { caption: message.caption, mimetype: message.mimetype } }
+                        : { conversation: message.text } }
             },
             async groupMetadata(jid) {
                 return { id: jid, subject: 'test', participants: [
@@ -34,9 +38,12 @@ function fixture(options = {}) {
         }
         sockets.push(socket)
         return socket
+    }, async (raw, mode) => {
+        downloads.push({ raw, mode })
+        return mode === 'buffer' ? Buffer.from('fixture') : Readable.from(['fixture'])
     })
     const app = new Yabai({ transport: adapter }).prism().usePrefix('!')
-    return { adapter, app, sockets, sent, ops, setRole: value => { role = value }, failMutation: () => { operationStatus = '403' }, get removed() { return removed }, get saves() { return saves } }
+    return { adapter, app, sockets, sent, ops, downloads, setRole: value => { role = value }, failMutation: () => { operationStatus = '403' }, get removed() { return removed }, get saves() { return saves } }
 }
 function msg(id, text, chat = alice.phone) {
     return { key: { remoteJid: chat, id, ...(chat === group ? { participant: alice.id, participantAlt: alice.phone } : { remoteJidAlt: alice.id }) }, message: { conversation: text } }
@@ -132,4 +139,48 @@ test('participant updates do not report success when Baileys returns a failed st
         await assert.rejects(f.adapter.groupParticipantsUpdate(group, [alice.id], 'remove'), /rejected/)
         assert.deepEqual(f.ops, [[group, [alice.id], 'remove'], [group, [alice.id], 'remove']])
     } finally { await f.app.stop() }
+})
+
+test('normalized Baileys transfers ordinary media and maps mutations to the original native key', async () => {
+    const f = fixture(), seen = [], errors = []
+    let original
+    f.app.register(new Command().name('media').requires('basic').action(async ctx => {
+        original = ctx
+        seen.push(ctx.media.kind, ctx.media.mimetype, String(await ctx.download()), await text(await ctx.download('stream')))
+        const sent = await ctx.reply({ image: Buffer.from('preview'), caption: 'Preview', mimetype: 'image/png' })
+        seen.push(sent.media.kind, String(await sent.download()))
+        await ctx.react('👍')
+        await ctx.pin(86400)
+        await ctx.unpin()
+        await sent.edit('edited')
+        await ctx.resend({}, { to: '200@s.whatsapp.net' })
+        await ctx.delete()
+    }).onError((_, error) => { errors.push(error) }))
+    const socket = await start(f)
+    const incoming = { ...msg('photo', ''), message: { imageMessage: { caption: '!media', mimetype: 'image/png' } } }
+    try {
+        await receive(socket, { ...msg('view-once', ''), message: { viewOnceMessageV2: { message: incoming.message } } })
+        assert.equal(f.sent.length, 0)
+        await receive(socket, incoming)
+        assert.deepEqual(errors, [])
+        assert.deepEqual(seen, ['image', 'image/png', 'fixture', 'fixture', 'image', 'fixture'])
+        assert.deepEqual(f.downloads.map(({ raw, mode }) => [raw.key.id, mode]), [['photo', 'buffer'], ['photo', 'stream'], ['out-1', 'buffer']])
+        assert.equal(f.sent[0].quote, incoming)
+        assert.deepEqual(f.sent[1].message.react, { key: incoming.key, text: '👍' })
+        assert.equal(f.sent[2].message.pin, incoming.key)
+        assert.equal(f.sent[3].message.pin, incoming.key)
+        assert.equal(f.sent[4].message.edit.id, 'out-1')
+        assert.equal(f.sent[5].message.forward, incoming)
+        assert.equal(f.sent[5].jid, '200@s.whatsapp.net')
+        assert.equal(f.sent[6].message.delete, incoming.key)
+        await assert.rejects(f.adapter.downloadMedia({
+            chatId: alice.phone, messageId: 'photo', media: { ...original.media, id: 'invalid' }, mode: 'buffer',
+        }), /no longer available/)
+        await assert.rejects(f.adapter.mutateMessage({
+            chatId: alice.phone, messageId: 'photo', fromMe: true, kind: 'edit', text: 'invalid',
+        }), /no longer matches/)
+    } finally { await f.app.stop() }
+    await start(f)
+    try { await assert.rejects(original.download(), /changed|no longer available/) }
+    finally { await f.app.stop() }
 })
