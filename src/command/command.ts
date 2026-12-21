@@ -1,3 +1,5 @@
+import { describeSchemaTree } from '../schema-tree.js'
+import type { ManifestCommand, ManifestField } from '../manifest.js'
 import { conversations, finishConversation } from '../conversation.js'
 import { ensureScheduler, getScheduler, hasScheduledAncestor, createConcurrencyPolicy, validateTimeout, isCancelled, type ConcurrencyOptions, type ConcurrencyPolicy } from '../scheduler.js'
 import { hasActiveTrace, traceSpan, traceStatus, traceDetail } from '../trace.js'
@@ -57,7 +59,7 @@ import { hasDeferredGroupContext, prepareGroupContext } from '../message/message
 import { constantAction, isContextFreeAction, type ContextRequirement, type ContextRequirementInfo } from './prism.js'
 import { buildContext, createRedirectFunction, redirectPath } from './context.js'
 import { assertContextKey, assertNewKeys, extendContext, assertScopeNarrowing } from './context-fields.js'
-import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome } from './control.js'
+import { ExecutionError, isExecutionControl, type ExecutionControl, type Guard, type PolicyContext, type ExecutionOutcome, type ExecutionStage } from './control.js'
 import { createRatePolicy, type RatePolicy, type RateLimitOptions, type CooldownOptions } from './policy.js'
 import { executeCommand, processHearsHooks, type ExecutionAccess } from './executor.js'
 import { compileExecution, type ExecutionPlan, type ExecutionPlanInfo } from './compiler.js'
@@ -117,6 +119,7 @@ export class Command<
     #metadataView!: RuntimeMetadata<Scope>
     #exactNames: readonly string[] | null = Object.freeze([])
     #externalMetadata = false
+    #hidden = false
     #routingObserved = false
 
     get meta(): RuntimeMetadata<Scope> { return this.#metadataView }
@@ -460,6 +463,7 @@ export class Command<
         },
         Singleton, Visibility, Global, Macros
     > {
+        this.#hidden = hidden
         if (hidden) {
             this.meta.usage.clear()
             this.invalidateDisplayCache()
@@ -1288,6 +1292,57 @@ export class Command<
         const plan = compileExecution(this as unknown as AnyCommand, this.executionAccess(), ++this.#planSequence)
         this.#compiled = { dependencies, handlers, plan }
         return plan
+    }
+
+    /** Metadata only; no handlers, policy responses, model defaults or live state. */
+    getManifestModels(): readonly ManifestField[] {
+        return Object.freeze([...this.#models].map(([name, schema]) => Object.freeze({ name, schema: describeSchemaTree(schema) })))
+    }
+
+    /** @internal Used by the manifest builder, without warming or invalidating execution plans. */
+    getManifestDeclaration(path: readonly string[], globalPrefix: MaybeArray<string>, inheritedPrefixes?: readonly string[], rootRouting?: ManifestCommand['routing']): ManifestCommand {
+        const meta = this.#metadata
+        const ancestors: AnyCommand[] = []
+        const seen = new Set<AnyCommand>()
+        for (let current: AnyCommand | undefined = this as unknown as AnyCommand; current; current = current.parent) {
+            if (seen.has(current) || seen.size >= 64) throw new RangeError('Invalid command ancestry')
+            seen.add(current); ancestors.unshift(current)
+        }
+        const guards = new Set(ancestors.flatMap(command => command.earlyGuards)).size
+        const rateLimits = [...new Set(ancestors.flatMap(command => command.ratePolicies))].map(({ duration, limit, scope, maxKeys }) => Object.freeze({ duration, limit, scope, maxKeys }))
+        const concurrency = [...new Set(ancestors.flatMap(command => command.#concurrencyPolicies))].map(({ limit, scope, strategy, maxQueue }) => Object.freeze({ limit, scope, strategy, maxQueue }))
+        const timeout = Math.min(Infinity, ...ancestors.map(command => command.#timeout ?? Infinity))
+        const stages: ExecutionStage[] = []
+        if (guards) stages.push('guard')
+        const before = [...(this.event.beforeHandle ?? [])].sort((a, b) => a.priority - b.priority)
+        for (const hook of before) if (hook.priority < PRIORITY.BEFORE_ACTION) stages.push(hook.subType === 'arguments' || hook.subType === 'options' ? 'validation' : hook.subType === 'resolve' ? 'resolve' : hook.priority === PRIORITY.DERIVE ? 'derive' : 'prepare')
+        if (this.resolvedGuards.length) stages.push('authorize')
+        if (rateLimits.length) stages.push('rateLimit')
+        for (const hook of before) if (hook.priority >= PRIORITY.BEFORE_ACTION) stages.push('beforeAction')
+        stages.push('action')
+        if (this.event.afterHandle?.length) stages.push('afterAction')
+        const fields = (map: ReadonlyMap<string, Option>) => Object.freeze([...map].map(([name, schema]) => {
+            if (typeof name !== 'string') throw new TypeError('Invalid manifest field name')
+            return Object.freeze({ name, schema: describeSchemaTree(schema) })
+        }))
+        const custom = Object.getPrototypeOf(this) !== Command.prototype || this.handle !== Command.prototype.handle || this.runCommand !== Command.prototype.runCommand
+        const routing = custom ? 'custom' : rootRouting ?? (!meta.pattern ? 'none' : this.#externalMetadata || this.#exactNames === null ? 'pattern' : 'literal')
+        const prefixes = inheritedPrefixes ?? (meta.prefix === false ? [''] : sortPrefixesDesc(normalizePrefixes(meta.prefix === EMPTY_STRING ? globalPrefix : meta.prefix)))
+        const strings = (items: Iterable<string>) => Object.freeze([...items].filter(x => typeof x === 'string'))
+        if (!['all', 'group', 'private'].includes(meta.scope)) throw new TypeError('Invalid manifest command scope')
+        const permissions = [...new Set(ancestors.flatMap(command => [...command.#metadata.permissions]))]
+        if (permissions.some(p => !['all', 'owner', 'admin', 'superadmin'].includes(p))) throw new TypeError('Invalid manifest permissions')
+        const routePath = path.length === 1 && routing === 'literal' && this.#exactNames?.[0] ? [this.#exactNames[0]] : path
+        return Object.freeze({
+            path: strings(routePath), name: typeof meta.name === 'string' ? meta.name : '', description: typeof meta.description === 'string' ? meta.description : '', category: typeof meta.category === 'string' ? meta.category : '',
+            tags: strings(meta.tags), usage: strings(meta.usage), aliases: strings(meta.aliases), prefixes: strings(prefixes), scope: meta.scope, visibility: this.#visibility, hidden: ancestors.some(command => command.#hidden),
+            permissions: Object.freeze(permissions), routing,
+            arguments: fields(meta.arguments), options: fields(meta.options), models: this.getManifestModels(), macros: this.getMacroNames(), appliedMacros: this.getAppliedMacroNames(),
+            parser: Object.freeze({ duplicateScalars: meta.parserPolicy?.duplicateScalars === 'error' ? 'error' : 'last', arrayValues: meta.parserPolicy?.arrayValues === 'single' ? 'single' : 'greedy', rejectExtraArguments: meta.parserPolicy?.rejectExtraArguments === true }),
+            context: this.#resolveContextRequirements(),
+            execution: Object.freeze({ stages: Object.freeze(stages), handlers: this.handler.length, guards, authorizers: this.resolvedGuards.length, finalizers: this.finalizers.length, errorHooks: this.event.error?.length ?? 0, wrappers: this.#wrappers.length, hears: ancestors.reduce((sum, command) => sum + (command.event.hears?.length ?? 0), 0) }),
+            policies: Object.freeze({ rateLimits: Object.freeze(rateLimits), concurrency: Object.freeze(concurrency), ...(Number.isFinite(timeout) ? { timeoutMs: timeout } : {}) }),
+        })
     }
 
     /** Prepare or refresh a plan, returning metadata only (not a callable policy bypass). */

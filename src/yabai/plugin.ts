@@ -152,7 +152,7 @@ export class YabaiPlugin<S extends SingletonBase = EmptySingleton, M extends Mac
 }
 
 /** Resolve dependencies once per prepare, in deterministic dependency-first order. */
-export async function resolvePlugins(sources: readonly PluginSource[]): Promise<PluginDefinition[]> {
+export async function resolvePlugins(sources: readonly PluginSource[], edges?: Map<string, string[]>): Promise<PluginDefinition[]> {
     const resolved = new Map<PluginSource, Promise<AnyPlugin>>()
     const names = new Map<string, AnyPlugin>()
     const active = new Set<AnyPlugin>()
@@ -182,6 +182,7 @@ export async function resolvePlugins(sources: readonly PluginSource[]): Promise<
         if (names.size >= 10_000 && !other) throw new PluginError('INVALID_PLUGIN', 'Plugin graph exceeds 10000 distinct plugins')
         names.set(plugin.name, plugin)
         active.add(plugin)
+        edges?.set(plugin.name, [])
         stack.push({ plugin, definition: plugin.getDefinition(), next: 0 })
     }
     for (const source of sources) {
@@ -189,7 +190,9 @@ export async function resolvePlugins(sources: readonly PluginSource[]): Promise<
         while (stack.length) {
             const frame = stack[stack.length - 1]!
             if (frame.next < frame.definition.dependencies.length) {
-                enter(await load(frame.definition.dependencies[frame.next++]!))
+                const dependency = await load(frame.definition.dependencies[frame.next++]!)
+                edges?.get(frame.plugin.name)?.push(dependency.name)
+                enter(dependency)
             } else {
                 stack.pop()
                 active.delete(frame.plugin)
