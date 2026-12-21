@@ -7,7 +7,7 @@ const RESERVED = new Set([
     'webMessage', 'message', 'chat', 'sender', 'key', 'quoted', 'msg', 'mimetype',
     'type', 'mentions', 'isViewonce', 'text', 'kind', '_conn', '_yabai',
     'used', 'match', 'args', 'query', 'subcommand', 'conn', 'command', 'yabai',
-    'signal', 'redirect', 'store', 'options', 'subcommands', 'result', '__proto__', 'prototype', 'constructor',
+    'conversation', 'signal', 'redirect', 'store', 'options', 'subcommands', 'result', '__proto__', 'prototype', 'constructor',
 ])
 
 export function assertContextKey(key: PropertyKey): asserts key is string {

@@ -1,3 +1,4 @@
+import { installConversation } from '../conversation.js'
 import { installSignal, checkCancellation } from '../scheduler.js'
 import { commandTokens, quoteCommandArgument } from '../utils/lexer.js'
 import { ExecutionError } from './control.js'
@@ -37,6 +38,7 @@ export function buildContext(
         subcommands: target.getSubcommands(),
     })
     installSignal(context)
+    installConversation(context as unknown as AnyYabaiContext)
     extendContext(context, target.decorator)
     return context as unknown as AnyYabaiContext
 }

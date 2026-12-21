@@ -24,8 +24,8 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.11.0 | Execution compiler | Closure-based plans, revision tracking and invalidation, specialized paths, wrappers; dynamic/compiled differential tests |
 | 1.12.0 | Prism — context dependencies and lazy resolution | Lightweight envelopes, explicit requirements, no unnecessary metadata requests; conservative optional inference |
 | 1.13.0 | Trace — structured observability | Structured stage timings and correlation, low disabled overhead, privacy-safe default fields |
-| 1.14.0 | Scheduler (candidate) | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |
-| 1.15.0 | Events and conversations | Typed messaging events, isolated session state and collectors, timeout/cancellation; unrelated users unaffected |
+| 1.14.0 | Scheduler (tagged) | Bounded queues, concurrency and backpressure, per-chat ordering, cooperative cancellation, graceful shutdown |
+| 1.15.0 | [Events and conversations](CONVERSATION.md) (in development) | Typed messaging events, isolated session state and collectors, timeout/cancellation; unrelated users unaffected |
 | 1.16.0 | Manifests and developer tooling | Introspection, help generation, CLI, project generator, minimal/standard/modular/monorepo starter templates |
 | 1.17.0 | Transport boundary | Core without Baileys dependencies, adapter capability declarations and conformance tests; alternative adapter prototypes |
 | 1.18.0 | Refinement and hardening (proposed) | Profile Trace/Prism, dependency audits, stress and real transport integration; finish deferred scheduler infrastructure |
