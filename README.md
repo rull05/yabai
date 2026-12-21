@@ -291,8 +291,10 @@ console.log(await app.getHelp({ scope: 'group' }))
 
 Use `yabai manifest --app dist/app.js`, `yabai inspect --input manifest.json`, `yabai doctor`, `yabai help`, `yabai benchmark` and `yabai init my-bot --template modular` after building/installing the package. See [Manifest and developer tooling](docs/MANIFEST.md) for trusted inspection boundaries, four project templates, local tarball usage and release gates. The standalone `create-yabai` initializer source is not yet published.
 
-## Transport — Adapter SDK (v1.17.3 development)
+## Transport — Normalized Baileys (v1.17.4 development)
 
 Existing native Baileys applications continue using `import { Yabai } from 'yabai'` and `new Yabai({ auth })`. For a normalized adapter, use `import { Yabai, type TransportAdapter } from 'yabai/core'` and `new Yabai({ transport: adapter })`. The portable source and declaration graph now uses Yabai-owned WhatsApp types instead of importing Baileys. Use `app.connection` (the old `app.baileys` alias is deprecated), and `getBaileysSocket(app)` from `yabai/baileys` only for native-specific code. The normalized bridge supports text, collectors, reactions, quotes and selections. Media transfer, sending button/list choices, message mutations, forwarding and group administration are optional adapter capabilities. Native codec ownership and adapter package extraction remain follow-up work. Yabai stays WhatsApp-focused; additional WhatsApp libraries are future adapters. See [Transport](docs/TRANSPORT.md) for migration notes, security assumptions and release gates. Run `npm run test:core` and `npm run test:transport-package` to verify portable source and consumer types.
 
 For credential-free application tests, use the [memory adapter](packages/adapter-memory/README.md). Its package and transport conformance checks run with `npm run test:adapter-sdk`.
+
+For the opt-in normalized Baileys path and supported operations, see the [Baileys transport setup](docs/TRANSPORT.md#opt-in-normalized-baileys).

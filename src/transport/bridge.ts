@@ -319,6 +319,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
                     conversations(app).deliver(raw)
                     app.emit('reaction', { chatId: event.chatId, messageId: event.targetId, text: event.text })
                 },
+                invalidateGroups() { if (active()) invalidate() },
                 invalidateGroup(jid: string) { if (active()) invalidate(groupId(jid)) },
                 membership(jid: string, action: 'add' | 'remove', participants: readonly string[]) {
                     if (!active()) return

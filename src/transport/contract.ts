@@ -102,6 +102,8 @@ export interface TransportIngress {
     receiveBatch(messages: readonly TransportMessage[]): Promise<void>
     reaction(reaction: TransportReaction): void
     invalidateGroup(chatId: string): void
+    /** Flush all group snapshots when the backend reconnects inside the same app run. */
+    invalidateGroups?(): void
     membership(chatId: string, action: 'add' | 'remove', participants: readonly string[]): void
 }
 /** Trusted transport implementation. Start must resolve when ready; do not await
