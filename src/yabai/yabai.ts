@@ -1,3 +1,4 @@
+import { IngressGate, type IngressOptions, type IngressStats } from './ingress.js'
 import { describeCommands, generateHelp, MANIFEST_VERSION, FRAMEWORK_VERSION, type ApplicationManifest, type HelpOptions } from '../manifest.js'
 import type { ConversationStore } from '../conversation-store.js'
 import { notifyCollectorReady } from '../transport/batch.js'
@@ -70,6 +71,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   #trace?: TraceEngine
+  #ingress?: IngressGate
   #schedulerStopping?: Promise<void>
   #executionMode: ExecutionMode = 'dynamic'
   #contextMode: ContextMode = 'eager'
@@ -183,10 +185,11 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     if (this.#application && (this.applicationPhase === 'declaring' || this.applicationPhase === 'preparing' || this.applicationPhase === 'failed')) await withoutTrace(() => this.prepareInternal())
     const root = this.#application?.getManifestRoot()
     const scheduler = getScheduler(this)?.configuration
+    const ingress = this.#ingress?.configuration
     return Object.freeze({
       manifestVersion: MANIFEST_VERSION, frameworkVersion: FRAMEWORK_VERSION,
       application: this.#application ? 'managed' : 'standalone', executionMode: this.executionMode, contextMode: this.contextMode,
-      ...(scheduler ? { scheduler } : {}), ...(this.transportInfo ? { transport: this.transportInfo } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
+      ...(scheduler ? { scheduler } : {}), ...(ingress ? { ingress } : {}), ...(this.transportInfo ? { transport: this.transportInfo } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
       models: Object.freeze(root?.models ?? []), macros: Object.freeze(root?.macros ?? []),
       commands: describeCommands([...this.commands].filter(([, entry]) => !this.#application || this.#application.owns(entry.cmd, true)).map(([name, entry]) => [name, entry.cmd] as const), this.config.prefix),
     })
@@ -205,6 +208,18 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   /** Apply a bounded application-wide pool to all matched commands. */
   scheduler(options: SchedulerOptions = {}): this { ensureScheduler(this).configure(options); return this }
   getSchedulerStats(): SchedulerStats | undefined { return getScheduler(this)?.stats }
+
+  /** Bound ordinary message dispatch before routing and metadata hydration. */
+  ingress(options: IngressOptions = {}): this {
+    if (this.#schedulerStopping || getScheduler(this)?.accepting === false) throw new Error('Cannot configure ingress while the app is stopped')
+    if (this.#ingress) this.#ingress.configure(options)
+    else this.#ingress = new IngressGate(options)
+    return this
+  }
+  getIngressStats(): IngressStats | undefined { return this.#ingress?.stats }
+
+  /** @internal Reject oversized normalized batches before constructing envelopes. */
+  checkIngressBatch(size: number): void { this.#ingress?.checkBatch(size) }
 
   get contextMode(): ContextMode { return this.#contextMode }
 
@@ -300,9 +315,11 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   private async runInternal(cb?: BaileysConnectedCallback): Promise<void> {
     if (this.#schedulerStopping) throw new Error('Scheduler is stopping')
+    this.#ingress?.assertExternal()
     const scheduler = getScheduler(this)
     scheduler?.assertExternal()
     scheduler?.reopen()
+    this.#ingress?.reopen()
     conversations(this).closed = false
     if (!this.#application) { this.assertStandalone(); if (this.#executionMode === 'compiled') this.warmExecutionPlans(this.#registry); await traceSpan('transportConnect', () => this.connection.connect(cb)); return }
     await this.#application.run(commands => this.publish(commands), {
@@ -316,6 +333,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   private async stopInternal(err?: Error): Promise<void> {
     this.#application?.assertExternal()
+    this.#ingress?.assertExternal()
     const scheduler = ensureScheduler(this)
     scheduler.assertExternal()
     const registry = conversations(this)
@@ -325,11 +343,12 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     const task = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
     this.#schedulerStopping = task.finally(() => { this.#schedulerStopping = undefined })
     try {
+      this.#ingress?.close()
       registry.close()
       scheduler.close()
       const stopped = this.#application
         ? this.#application.stop(async () => { await scheduler.drain(); await this.connection.disconnect(err) })
-        : Promise.all([scheduler.drain(), registry.drain()]).then(() => traceSpan('transportDisconnect', () => this.connection.disconnect(err)))
+        : Promise.all([scheduler.drain(), registry.drain(), this.#ingress?.drain()]).then(() => traceSpan('transportDisconnect', () => this.connection.disconnect(err)))
       void stopped.then(resolve, reject)
     } catch (error) { reject(error) }
     await this.#schedulerStopping
@@ -393,18 +412,31 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   private async dispatchMessage(message: MessageEnvelope, conn: RuntimeConnection): Promise<this> {
+    const jid = message.key?.remoteJid
     try {
       if (
         !message.message ||
-        !message.key?.remoteJid ||
-        isJidStatusBroadcast(message.key.remoteJid)
+        !jid ||
+        isJidStatusBroadcast(jid)
       ) {
         traceDetail('ignored'); traceStatus('skipped')
         return this
       }
 
       if (conversations(this).deliver(message)) return this
-      const group = isJidGroup(message.key.remoteJid)
+    } catch (err) {
+      traceStatus('error')
+      this.logger.error({ err, jid: message.key?.remoteJid }, 'Failed to handle incoming message')
+      return this
+    }
+    return this.#ingress
+      ? this.#ingress.dispatch(() => this.dispatchCommands(message, conn, jid), this)
+      : this.dispatchCommands(message, conn, jid)
+  }
+
+  private async dispatchCommands(message: MessageEnvelope, conn: RuntimeConnection, jid: string): Promise<this> {
+    try {
+      const group = isJidGroup(jid)
       const deferred = group && this.#contextMode === 'prism' && this.listenerCount('message') === 0 && this.emit === Yabai.prototype.emit
       traceDetail(deferred ? 'prism' : 'eager')
       let msg: AnyYabaiMessage
@@ -420,7 +452,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
             jid => this.#groupMetadataResolver.ensureCached(jid, conn, this.caches), envelope)
         })
       } else {
-        if (group) await this.#groupMetadataResolver.ensureCached(message.key.remoteJid, conn, this.caches)
+        if (group) await this.#groupMetadataResolver.ensureCached(jid, conn, this.caches)
         msg = traceSpan('context', () => {
           traceDetail('full')
           return YabaiMessage.create(this, message, conn)

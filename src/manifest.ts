@@ -1,3 +1,4 @@
+import type { IngressOptions } from './yabai/ingress.js'
 import type { AnyCommand, MaybeArray, YabaiCommandScope, YabaiCommandPermissions } from './types/index.js'
 import type { SchemaTree } from './schema-tree.js'
 import type { ContextRequirementInfo, ContextMode } from './command/prism.js'
@@ -9,7 +10,7 @@ import type { ConcurrencyPolicy, SchedulerConfiguration } from './scheduler.js'
 import type { ParserPolicy } from './utils/flags.js'
 
 export const MANIFEST_VERSION = 1 as const
-export const FRAMEWORK_VERSION = '1.18.0' as const
+export const FRAMEWORK_VERSION = '1.18.1' as const
 export type ManifestField = Readonly<{ name: string; schema: SchemaTree }>
 export type ManifestPlugin = Readonly<{ name: string; dependencies: readonly string[]; commands: readonly string[]; startHooks: number; stopHooks: number }>
 export type ManifestCommand = Readonly<{
@@ -44,6 +45,7 @@ export type ApplicationManifest = Readonly<{
     contextMode: ContextMode
     transport?: import('./transport/contract.js').TransportInfo
     scheduler?: SchedulerConfiguration
+    ingress?: Readonly<Required<IngressOptions>>
     plugins: readonly ManifestPlugin[]
     models: readonly ManifestField[]
     macros: readonly string[]

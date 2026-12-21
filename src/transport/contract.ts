@@ -134,4 +134,11 @@ export class TransportUnsupportedError extends Error {
     }
 }
 
+export class IngressBatchLimitError extends RangeError {
+    constructor(readonly size: number, readonly limit: number) {
+        super(`Transport batch size ${size} exceeds the ingress limit of ${limit}`)
+        this.name = 'IngressBatchLimitError'
+    }
+}
+
 export type * from './types.js'
