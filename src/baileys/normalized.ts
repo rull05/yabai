@@ -1,4 +1,3 @@
-import type { Boom } from '@hapi/boom'
 import { Readable } from 'node:stream'
 import makeWASocket, { DisconnectReason, downloadMediaMessage, getContentType, proto, type AnyMessageContent, jidNormalizedUser, normalizeMessageContent, type WAMessage, type WAMessageKey, type WASocket } from 'baileys'
 import pino from 'pino'
@@ -103,9 +102,6 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
         socket.ev.on('connection.update', update => {
             if (latest !== socket || ingress !== receiver || update.connection !== 'close') return
             if (ready === socket) ready = undefined
-            if ((update.lastDisconnect?.error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut) {
-                rejectStartup?.(new Error('Baileys account logged out during startup'))
-            }
         })
         socket.ev.on('messages.upsert', async event => {
             const receiver = connected()
@@ -153,6 +149,10 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
 
     const connection = buildSocketConnection({
         auth: options.auth, pairing: options.pairing, config: { logger }, observeSocket,
+        onTerminalClose(statusCode) {
+            const reason = statusCode === DisconnectReason.loggedOut ? 'account logged out' : 'connection rejected'
+            rejectStartup?.(new Error(`Baileys ${reason} during startup (status ${statusCode})`))
+        },
     }, createSocket)
 
     function socket(): WASocket {

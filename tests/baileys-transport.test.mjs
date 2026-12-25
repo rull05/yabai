@@ -184,3 +184,16 @@ test('normalized Baileys transfers ordinary media and maps mutations to the orig
     try { await assert.rejects(original.download(), /changed|no longer available/) }
     finally { await f.app.stop() }
 })
+
+test('normalized startup rejects terminal disconnects with their status instead of waiting for timeout', async () => {
+    for (const code of [401, 403, 411, 440]) {
+        const f = fixture()
+        const opening = f.app.run()
+        const rejected = assert.rejects(opening, new RegExp(`status ${code}`))
+        await tick()
+        f.sockets[0].ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: code } } } })
+        await rejected
+        assert.equal(f.removed, code === 401 ? 1 : 0)
+        await f.app.stop()
+    }
+})
