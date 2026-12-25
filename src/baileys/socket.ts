@@ -60,14 +60,23 @@ export function buildSocketConnection(options: SocketOptions, createSocket: type
       const task = async () => {
         const { state, saveCreds, removeCreds } = await options.auth
         if (stopped || token !== generation) return
+        const config = options.config
+        const pairing = options.pairing
+        const number = pairing?.number?.trim().replace(/^\+/, '')
+        if (pairing !== undefined && (!number || !/^[1-9]\d{6,14}$/.test(number))) {
+          throw new TypeError('Pairing requires an international phone number (7–15 digits)')
+        }
+        const onCode = pairing?.onCode
         const conn = createSocket({
-          ...options.config,
+          ...config,
+          ...(pairing !== undefined ? { printQRInTerminal: false } : {}),
           auth: { creds: state.creds, keys: state.keys },
         })
         nativeSockets.add(conn)
         adapter.connection = conn
         const active = () => !stopped && generation === token && adapter.connection === conn
         let pairingRequested = false
+        let warnedRegistered = false
         const report = (event: string, err: unknown) => conn.logger.error({ err, event }, 'Baileys event failed')
 
         conn.ev.on('connection.update', async update => {
@@ -91,19 +100,26 @@ export function buildSocketConnection(options: SocketOptions, createSocket: type
               if (active() && callback) await callback(conn)
             }
             if (update.qr && active()) {
-              const pairing = options.pairing
-              if (pairing?.number && !conn.authState.creds.registered) {
+              if (pairing !== undefined) {
+                if (conn.authState.creds.registered) {
+                  if (!warnedRegistered) {
+                    warnedRegistered = true
+                    conn.logger.warn('Pairing requested with registered credentials; QR suppressed. Use a fresh session if reauthentication is required.')
+                  }
+                  return
+                }
                 if (pairingRequested) return
                 pairingRequested = true
+                let code: string
                 try {
-                  const code = await conn.requestPairingCode(pairing.number)
-                  if (!active()) return
-                  if (pairing.onCode) pairing.onCode(code)
-                  else console.log('Pairing code:', code)
+                  code = await conn.requestPairingCode(number!)
                 } catch (err) {
                   pairingRequested = false
                   throw err
                 }
+                if (!active()) return
+                if (onCode) onCode.call(pairing, code)
+                else console.log('Pairing code:', code)
               } else {
                 generate(update.qr, { small: true })
               }

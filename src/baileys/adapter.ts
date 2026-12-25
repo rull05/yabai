@@ -30,12 +30,14 @@ export function buildAdapter(
 ): RuntimeConnectionLifecycle {
   const connection = buildSocketConnection({
     auth: instance.authState as NativeAuthState | PromiseLike<NativeAuthState>,
-    config: {
-      cachedGroupMetadata: async jid => instance.caches.groups.get(jid) as unknown as GroupMetadata | undefined,
-      ...instance.config,
-      logger: instance.logger as unknown as Parameters<typeof makeWASocket>[0]['logger'],
+    get config(): Partial<Parameters<typeof makeWASocket>[0]> {
+      return {
+        cachedGroupMetadata: async jid => instance.caches.groups.get(jid) as unknown as GroupMetadata | undefined,
+        ...instance.config,
+        logger: instance.logger as unknown as Parameters<typeof makeWASocket>[0]['logger'],
+      }
     },
-    pairing: instance.config.pairing,
+    get pairing() { return instance.config.pairing },
     async onOpen(conn, active) {
       instance.emit('start', conn)
       if (observeSocket) return
