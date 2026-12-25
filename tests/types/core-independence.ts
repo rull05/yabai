@@ -21,7 +21,8 @@ export const portable = new Yabai({ transport: adapter }).state('count', 1).comm
         // @ts-expect-error message content cannot pretend numeric text is supported
         const invalid: MessageContent = { text: 123 }
         void [body, invalid]
-        await reply(payload)
+        const { edit } = await reply(payload)
+        await edit(String(input))
     }))
 export const command = new Command().name('group').scope('group').action(({ chat }) => chat.subject)
 const metadata: GroupMetadata = { id: '123@g.us', subject: 'Test', participants: [{ id: '1@lid', admin: 'admin' }] }
