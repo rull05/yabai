@@ -9,8 +9,8 @@
 | License | MIT |
 | Roadmap snapshot | 2026-12-21 |
 | Latest stable baseline supplied | v1.17.0 — Transport boundary |
-| Latest repository tag | v1.18.0 — Scheduler Queue Deadlines |
-| Current development milestone | v1.18.1 — Message Ingress |
+| Latest repository tag | v1.18.2 — Connection Configuration Fix (maintainer reported) |
+| Current development milestone | v1.18.3 — Message Operations (candidate) |
 | Next feature milestone | v2.0.0 — YabaiJS |
 | Target stable architecture | v2.0.0 — YabaiJS |
 | Development language | TypeScript, ESM, Node.js |
@@ -19,6 +19,8 @@
 This document expands the repository's `docs/ROADMAP.md` into a master engineering plan. It distinguishes delivered behavior, candidate implementations, planned work, and proposals. API sketches for future releases are design targets, not promises of final signatures. No future milestone is represented as already implemented.
 
 **Historical checkpoint (2026-12-21):** the maintainer supplied `yabai-v1.17.0-stable.zip` (archive revision `ace145fc9dcc87f3f910f10e98cbeba060e3122d`). The v1.17.1 candidate removes Baileys imports from the portable source and declaration graph, introduces owned WhatsApp compatibility types and neutral connection lifecycle access, and confines native type references to adapter/auth modules. All 239 runtime cases passed with mocked external dependencies and real SQLite; 13 portable runtime tests and the 75-file core declaration check passed with Baileys removed. A separate simulated consumer strict declaration build passed without Baileys. Full installed-dependency TypeScript 7, package/scaffold smoke, fresh audit and live native integration remain local gates. See [Transport](docs/TRANSPORT.md). Yabai remains WhatsApp-focused; additional WhatsApp adapters are future work, not v2 prerequisites. Historical work-package plans and measurements remain for reference.
+
+**Current checkpoint (2026-12-25):** the maintainer supplied the v1.18.2 working tree with Baileys 7.3.0 already pinned in the development dependency and lockfile. Live WhatsApp ingress reached the ping handler; a destructured `reply` lost its receiver. The v1.18.3 candidate binds message I/O lazily per receiver and avoids modifying caller-owned text/caption payloads. See [Message operations](docs/MESSAGE-OPERATIONS.md). Full installed-dependency and live verification remain release gates. No changes to application guards or privileged commands are included.
 
 ## Contents
 

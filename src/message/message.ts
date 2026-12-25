@@ -317,12 +317,11 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     options?: YabaiMessageGenerationOpts,
   ): Promise<AnyYabaiMessage> {
     if (typeof content === 'string') {
-      content = { text: content }
-    }
-    if ('caption' in content && !('document' in content) && !content.mentions?.length) {
-      content.mentions = parseMention(content.caption ?? '')
+      content = { text: content, mentions: parseMention(content) }
+    } else if ('caption' in content && !('document' in content) && !content.mentions?.length) {
+      content = { ...content, mentions: parseMention(content.caption ?? '') }
     } else if ('text' in content && !content.mentions?.length) {
-      content.mentions = parseMention(content.text ?? '')
+      content = { ...content, mentions: parseMention(content.text ?? '') }
     }
 
     const waMessage = await traceSpan('send', async () => {
@@ -505,4 +504,38 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     }
     return quoted
   }
+}
+
+// Bind only message I/O operations on demand. Keep the cache outside the
+// instance so both ordinary and descriptor-based Prism clones get their own
+// receivers. Routing, clone(), and context inspection allocate no bound methods.
+const messageOperations = ['send', 'reply', 'edit', 'delete', 'react', 'unreact', 'pin', 'unpin', 'resend', 'download'] as const satisfies readonly (keyof YabaiMessage)[]
+for (const key of messageOperations) {
+  const prototype = YabaiMessage.prototype
+  type Operation = (...args: never[]) => unknown
+  let method: Operation = Object.getOwnPropertyDescriptor(prototype, key)!.value
+  let bindings = new WeakMap<object, Operation>()
+  Object.defineProperty(prototype, key, {
+    configurable: true,
+    enumerable: false,
+    get(this: object) {
+      // Preserve reflective access and prototype-level instrumentation.
+      if (this === prototype) return method
+      let bound = bindings.get(this)
+      if (!bound) {
+        bound = method.bind(this)
+        bindings.set(this, bound)
+      }
+      return bound
+    },
+    set(this: object, value: Operation) {
+      if (this === prototype) {
+        method = value
+        bindings = new WeakMap()
+      } else {
+        // Preserve explicit instance overrides, just like writable methods.
+        Object.defineProperty(this, key, { value, writable: true, configurable: true, enumerable: true })
+      }
+    },
+  })
 }

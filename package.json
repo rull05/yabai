@@ -1,6 +1,6 @@
 {
   "name": "yabai",
-  "version": "1.18.2",
+  "version": "1.18.3",
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -29,6 +29,7 @@
     "benchmark:manifest": "npm run build && node benchmarks/manifest.mjs",
     "test:scaffold": "npm run build && node tests/scaffold-smoke.mjs",
     "benchmark:transport": "npm run build && node benchmarks/transport.mjs",
+    "benchmark:message-binding": "npm run build && node benchmarks/message-binding.mjs",
     "test:transport-package": "npm run build && node tests/transport-pack-smoke.mjs",
     "test:core": "tsc -p tsconfig.core.json && node tests/core-declarations.mjs",
     "build:adapter-memory": "tsc -p packages/adapter-memory/tsconfig.json",
@@ -54,7 +55,7 @@
     "@types/fluent-ffmpeg": "^2.1.28",
     "@types/node": "^26.1.2",
     "@types/pg": "^8.20.0",
-    "baileys": "^7.0.0-rc14",
+    "baileys": "7.3.0",
     "mongodb": "^7.10.1",
     "pg": "^8.22.0",
     "typescript": "^7.0.2"
