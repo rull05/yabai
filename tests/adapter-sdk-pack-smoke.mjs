@@ -14,9 +14,13 @@ const run = (executable, args, cwd) => execFileSync(executable, args, {
 const pack = path => JSON.parse(run(npm, ['pack', path, '--ignore-scripts', '--pack-destination', consumer, '--json'], workspace))[0]
 
 try {
-    const core = pack('.')
-    const memory = pack('./packages/adapter-memory')
-    const native = pack('./packages/adapter-baileys')
+    const core = pack('./packages/yabai')
+    const memory = pack('./packages/memory-adapter')
+    const native = pack('./packages/baileys-adapter')
+    const kit = pack('./packages/adapter-testkit')
+    assert.ok(kit.files.some(file => file.path === 'index.d.mts'))
+    assert.ok(kit.files.some(file => file.path === 'index.mjs'))
+    assert.ok(kit.files.some(file => file.path === 'LICENSE'))
     assert.ok(memory.files.some(file => file.path === 'dist/index.d.ts'))
     assert.ok(memory.files.some(file => file.path === 'LICENSE'))
     assert.ok(memory.files.every(file => !file.path.startsWith('src/')))
@@ -29,6 +33,7 @@ try {
         dependencies: {
             yabai: 'file:' + core.filename,
             [memory.name]: 'file:' + memory.filename,
+            [kit.name]: 'file:' + kit.filename,
             '@types/node': manifest.devDependencies['@types/node'],
         },
     }))
@@ -52,9 +57,27 @@ try {
 } finally { await app.stop() }
 `)
     run(process.execPath, ['smoke.mjs'], consumer)
+    await writeFile(join(consumer, 'conformance.mjs'), `
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
+import { testTransportConformance } from '@yabaijs/adapter-testkit'
+testTransportConformance('packed memory adapter', () => {
+    const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
+    return { adapter, receive: m => adapter.receive(m), receiveBatch: m => adapter.receiveBatch(m),
+        drainOutbox: () => adapter.drainOutbox(), reaction: e => adapter.reaction(e),
+        setGroup: g => adapter.setGroup(g) }
+})
+`)
+    run(process.execPath, ['--test', 'conformance.mjs'], consumer)
     await writeFile(join(consumer, 'smoke.ts'), `
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 import { Yabai, t, type TransportAdapter } from 'yabai'
+import { testTransportConformance, type TransportFixture } from '@yabaijs/adapter-testkit'
+const fixture = (): TransportFixture => {
+    const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
+    return { adapter, receive: m => adapter.receive(m), receiveBatch: m => adapter.receiveBatch(m),
+        drainOutbox: () => adapter.drainOutbox(), reaction: e => adapter.reaction(e), setGroup: g => adapter.setGroup(g) }
+}
+testTransportConformance('typed', fixture)
 const adapter: TransportAdapter = new MemoryAdapter({ identity: { id: '9@lid' } })
 export const plugin = new Yabai().decorate('label', 'pong').state('count', 0)
     .model({ input: t.int().required() })
@@ -86,7 +109,7 @@ const count: number = app.store.count
 `)
     run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'downstream.ts'], consumer)
     console.log('Packed memory adapter and core ran and emitted consumer types without Baileys or fluent-ffmpeg')
-    const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/adapter-baileys/package.json'), 'utf8'))
+    const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/baileys-adapter/package.json'), 'utf8'))
     const baileys = adapterManifest.peerDependencies.baileys
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund',
         'file:' + native.filename, 'baileys@' + baileys], consumer)

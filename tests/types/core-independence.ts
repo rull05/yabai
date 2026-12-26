@@ -1,4 +1,4 @@
-import { Yabai, Command, t, type RuntimeConnection, type MessageEnvelope, type MessageBody, type MessageContent, type GroupMetadata, type TransportAdapter } from '../../src/index.js'
+import { Yabai, Command, t, type RuntimeConnection, type MessageEnvelope, type MessageBody, type MessageContent, type GroupMetadata, type TransportAdapter } from '../../packages/yabai/src/index.js'
 
 const adapter: TransportAdapter = {
     name: 'type-test', identity: { id: '9@lid' },

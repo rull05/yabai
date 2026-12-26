@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import * as current from '../dist/index.js'
+import * as current from 'yabai'
 // Optional exact previous built release, for disabled-path comparison.
 const baseline = process.env.YABAI_BASELINE ? await import(pathToFileURL(resolve(process.env.YABAI_BASELINE)).href) : undefined
 const logger = { info() {}, warn() {}, error({ err }) { throw err }, trace() {}, debug() {}, child() { return this } }

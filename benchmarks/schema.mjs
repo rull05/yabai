@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
-import { Command, t } from '../dist/index.js'
+import { Command, t } from 'yabai'
 const payload = t.object({ items: t.array(t.object({ id: t.int().required(), active: t.boolean().required() }).required()).required(), limit: t.int().default(10) }).required()
 const sample = { items: [{ id: '1', active: 'yes' }, { id: 2, active: false }, { id: '3', active: 'true' }] }
 const json = JSON.stringify(sample)

@@ -1,4 +1,4 @@
-import { Command, Yabai, YabaiPlugin, type SchedulerStats, type ConcurrencyOptions } from '../../src/index.js'
+import { Command, Yabai, YabaiPlugin, type SchedulerStats, type ConcurrencyOptions } from '../../packages/yabai/src/index.js'
 
 declare const app: Yabai
 const policy: ConcurrencyOptions = { limit: 2, scope: 'chat', strategy: 'queue', maxQueue: 10 }

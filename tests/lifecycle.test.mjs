@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { performance } from 'node:perf_hooks'
-import { Command, t, stop, skip, ExecutionError, isExecutionControl } from '../dist/index.js'
+import { Command, t, stop, skip, ExecutionError, isExecutionControl } from 'yabai'
 
 const fixture = ({ allowLoggedErrors = false } = {}) => {
     const bot = {}, errors = []

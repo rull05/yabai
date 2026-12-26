@@ -1,6 +1,6 @@
 import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import { performance } from 'node:perf_hooks'
-import { Command, Yabai, YabaiPlugin } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin } from 'yabai'
 
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const conn = { logger }

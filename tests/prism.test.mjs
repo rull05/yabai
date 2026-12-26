@@ -1,7 +1,7 @@
 import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, YabaiPlugin, t, stop, ContextUnavailableError, GroupChat, GroupSender } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, t, stop, ContextUnavailableError, GroupChat, GroupSender } from 'yabai'
 
 const jid = '12345@g.us', user = '123@lid', bot = '456@lid'
 const raw = (text, group = true) => ({ key: { remoteJid: group ? jid : '123@s.whatsapp.net', id: 'message', ...(group ? { participant: user } : {}) }, message: { conversation: text }, pushName: 'Alice' })

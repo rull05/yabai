@@ -1,11 +1,11 @@
 {
-  "name": "basic",
+  "name": "yabai-example-basic",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "tsc && node dist/index.js",
+    "start": "tsc && node --env-file-if-exists=.env dist/index.js",
     "reset": "rm -rf dist auth_info"
   },
   "keywords": [],
@@ -17,9 +17,9 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "dotenv": "^17.4.2",
-    "yabai": "file:../..",
-    "@yabaijs/baileys-adapter": "file:../../packages/adapter-baileys",
+    "yabai": "file:../../packages/yabai",
+    "@yabaijs/baileys-adapter": "file:../../packages/baileys-adapter",
     "baileys": "7.3.0"
-  }
+  },
+  "private": true
 }

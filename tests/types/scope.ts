@@ -1,4 +1,4 @@
-import { Command, Yabai, t, type LifecycleVisibility } from '../../src/index.js'
+import { Command, Yabai, t, type LifecycleVisibility } from '../../packages/yabai/src/index.js'
 
 const root = new Command().name('admin').scope('group').as('global')
     .decorate('label', 'admin')

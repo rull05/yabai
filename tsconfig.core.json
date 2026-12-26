@@ -1,16 +1,7 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "noEmit": true,
-    "skipLibCheck": true,
-    "rootDir": "."
-  },
   "include": [
-    "src/index.ts",
+    "packages/yabai/src/index.ts",
     "tests/types/core-independence.ts"
-  ],
-  "exclude": [
-    "node_modules",
-    "dist"
   ]
 }

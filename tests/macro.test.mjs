@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Command, Yabai, t, stop, MacroError } from '../dist/index.js'
+import { Command, Yabai, t, stop, MacroError } from 'yabai'
 
 function fixture() {
     const bot = {}, errors = []
@@ -207,7 +207,7 @@ test('reload installs a fresh macro expansion and retains old command on expansi
     const app = new Yabai({ transport: fixtureTransport() })
     const dir = await mkdtemp(join(tmpdir(), 'yabai-macro-'))
     const file = join(dir, 'command.mjs')
-    const source = (label, config = 'label') => `import { Command } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}\nexport const command = new Command().name('test').macro({label: value => ({ decorator: { label: value } })}).configure({ ${config}: ${JSON.stringify(label)} }).action(ctx => ctx.label)`
+    const source = (label, config = 'label') => `import { Command } from ${JSON.stringify(new URL('../packages/yabai/dist/index.js', import.meta.url).href)}\nexport const command = new Command().name('test').macro({label: value => ({ decorator: { label: value } })}).configure({ ${config}: ${JSON.stringify(label)} }).action(ctx => ctx.label)`
     try {
         await writeFile(file, source('old'))
         await app.loadCommand(file)

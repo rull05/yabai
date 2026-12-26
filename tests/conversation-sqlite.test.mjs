@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { SqliteConversationStore } from '../dist/conversation-sqlite.js'
+import { SqliteConversationStore } from '../packages/yabai/dist/conversation-sqlite.js'
 
 const options = { skip: !isBuiltin('node:sqlite') }
 const start = { expected: null, messageId: 'm1', next: { step: 'confirm', data: { name: 'Ada' } }, ttl: 60_000 }

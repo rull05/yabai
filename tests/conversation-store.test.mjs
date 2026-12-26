@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MemoryConversationStore } from '../dist/conversation-store.js'
+import { MemoryConversationStore } from '../packages/yabai/dist/conversation-store.js'
 
 const start = {
     expected: null,

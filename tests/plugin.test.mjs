@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Command, Yabai, YabaiPlugin, PluginError, t } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, PluginError, t } from 'yabai'
 
 const deferred = () => {
     let resolve, reject
@@ -53,7 +53,7 @@ test('async loaders, default modules, and shared factory results are deduplicate
     const dir = await mkdtemp(join(tmpdir(), 'yabai-plugin-'))
     try {
         const filename = join(dir, 'module.mjs')
-        await writeFile(filename, `import { YabaiPlugin } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}; export default new YabaiPlugin({ name: 'dynamic' }).decorate('loaded', true);`)
+        await writeFile(filename, `import { YabaiPlugin } from ${JSON.stringify(new URL('../packages/yabai/dist/index.js', import.meta.url).href)}; export default new YabaiPlugin({ name: 'dynamic' }).decorate('loaded', true);`)
         const app = fixture().use(plugin('one').use(load)).use(plugin('two').use(load)).use(import(pathToFileURL(filename).href)).use(Promise.resolve(common))
         assert.equal(loads, 0)
         await app.run()

@@ -1,4 +1,4 @@
-import { Command, t, stop } from '../../src/index.js'
+import { Command, t, stop } from '../../packages/yabai/src/index.js'
 
 export const kick = new Command()
     .name('kick')

@@ -1,6 +1,6 @@
 {
   "name": "@yabaijs/baileys-adapter",
-  "version": "2.0.0-alpha.2",
+  "version": "2.0.0-alpha.3",
   "description": "Normalized Baileys transport for Yabai applications",
   "type": "module",
   "license": "MIT",
@@ -24,7 +24,7 @@
   ],
   "peerDependencies": {
     "baileys": "7.3.0",
-    "yabai": "2.0.0-alpha.2",
+    "yabai": "2.0.0-alpha.3",
     "mongodb": "^7.10.1",
     "pg": "^8.22.0"
   },
@@ -45,10 +45,10 @@
     "@types/pg": "^8.20.0",
     "mongodb": "^7.10.1",
     "pg": "^8.22.0",
-    "typescript": "^7.0.2",
-    "yabai": "file:../.."
+    "typescript": "^7.0.2"
   },
   "scripts": {
-    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json"
+    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "prepack": "npm run build"
   }
 }

@@ -1,4 +1,4 @@
-import { Yabai, type TraceEvent, type TraceOptions, type TraceStage, type TraceStats } from '../../src/index.js'
+import { Yabai, type TraceEvent, type TraceOptions, type TraceStage, type TraceStats } from '../../packages/yabai/src/index.js'
 
 declare const app: Yabai
 const options: TraceOptions = { sampleRate: 0.1, maxSpans: 100, maxPendingObservers: 10 }

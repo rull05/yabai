@@ -1,4 +1,4 @@
-import { Command, Yabai, t, describeSchemaTree, generateHelp, type ApplicationManifest, type SchemaTree, type TransportAdapter } from '../../src/index.js'
+import { Command, Yabai, t, describeSchemaTree, generateHelp, type ApplicationManifest, type SchemaTree, type TransportAdapter } from '../../packages/yabai/src/index.js'
 declare const transport: TransportAdapter
 const app = new Yabai({ transport }).model({ input: t.object({ value: t.int().required() }).required() }).command('check', seed => seed.arguments({ input: 'input' }).action(({ args }) => String(args.input.value)))
 const manifest: ApplicationManifest = await app.getManifest()

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { setImmediate as tick, setTimeout as delay } from 'node:timers/promises'
 import { DisconnectReason } from 'baileys'
 import { createTransport } from '../dist/baileys/normalized.js'
-import { Command, Yabai } from '../../../dist/index.js'
+import { Command, Yabai } from 'yabai'
 
 const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }

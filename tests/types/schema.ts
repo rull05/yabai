@@ -1,6 +1,6 @@
-import { Command, t, validateOption } from '../../src/index.js'
-import type { InferOption, InferOptions, YabaiSender, YabaiMessageKind } from '../../src/index.js'
-import type { StringOption } from '../../src/options.js'
+import { Command, t, validateOption } from '../../packages/yabai/src/index.js'
+import type { InferOption, InferOptions, YabaiSender, YabaiMessageKind } from '../../packages/yabai/src/index.js'
+import type { StringOption } from '../../packages/yabai/src/options.js'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T

@@ -1,7 +1,7 @@
 import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { Command, Yabai, t } from '../dist/index.js'
+import { Command, Yabai, t } from 'yabai'
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
 const schema = t.object({ name: t.string().required(), values: t.array(t.int()).required() }).required()

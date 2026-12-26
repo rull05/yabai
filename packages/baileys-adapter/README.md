@@ -20,4 +20,4 @@ The public factory is `createTransport(options)` with the exported `TransportOpt
 
 The adapter discovers the authenticated account identity before accepting events and rejects account changes during reconnect. Pairing is configured in adapter options (`pairing: { number, onCode }`); credentials belong to the adapter. Call `await app.stop()` during shutdown.
 
-From the repository root, build Yabai, install adapter dependencies (`npm --prefix packages/adapter-baileys install --ignore-scripts`), then run `npm run build:adapter-baileys`. Pack core and adapter separately and install their tarballs together. The adapter is not published by this patch. Optional native auth stores are available from `./auth/mongodb` and `./auth/postgres`.
+From the repository root, build Yabai, install adapter dependencies (`npm ci`), then run `npm run build:adapter-baileys`. Pack core and adapter separately and install their tarballs together. The adapter is not published by this patch. Optional native auth stores are available from `./auth/mongodb` and `./auth/postgres`.

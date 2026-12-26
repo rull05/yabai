@@ -1,4 +1,4 @@
-import { Yabai, YabaiPlugin, t, type TransportAdapter } from '../../src/index.js'
+import { Yabai, YabaiPlugin, t, type TransportAdapter } from '../../packages/yabai/src/index.js'
 
 declare const transport: TransportAdapter
 export const ping = new Yabai().decorate('label', 'Pong!').state('count', 0)

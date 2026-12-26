@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, t } from '../dist/index.js'
+import { Command, t } from 'yabai'
 
 const logger = { info() {}, warn() {}, error(details) { throw details.err ?? new Error('Unexpected command error') } }
 const conn = { logger }

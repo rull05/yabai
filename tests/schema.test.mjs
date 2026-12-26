@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { t, validateOption, ValidationError } from '../dist/options.js'
+import { t, validateOption, ValidationError } from '../packages/yabai/dist/options.js'
 
 const invalid = (schema, value, code, config) => {
   const result = schema.safeParse(value, config)

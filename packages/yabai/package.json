@@ -1,0 +1,57 @@
+{
+  "name": "yabai",
+  "version": "2.0.0-alpha.3",
+  "description": "",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rull05/yabai.git"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "keywords": [],
+  "author": "Rull05",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/rull05/yabai/issues"
+  },
+  "homepage": "https://github.com/rull05/yabai#readme",
+  "devDependencies": {
+    "@types/fluent-ffmpeg": "^2.1.28",
+    "@types/node": "^26.1.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "axios": "^1.22.0",
+    "file-type": "^21.3.4",
+    "pino": "^9.14.0"
+  },
+  "bin": {
+    "yabai": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./transport": {
+      "types": "./dist/transport/contract.d.ts",
+      "default": "./dist/transport/contract.js"
+    },
+    "./package.json": "./package.json",
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    }
+  },
+  "optionalDependencies": {
+    "fluent-ffmpeg": "^2.1.3"
+  }
+}

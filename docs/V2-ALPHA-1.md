@@ -1,3 +1,5 @@
+> Historical alpha.1 notes: for current workspace paths and build instructions, see [alpha.3](V2-ALPHA-3.md).
+
 # 2.0.0-alpha.1 — Core independence
 
 Base: v1.18.4 (`5b881f4a8a66861be3e77977a00e571403216bd8`). Breaking changes are intentional.

@@ -2,7 +2,7 @@ import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
-import { Command, Yabai, t } from '../dist/index.js'
+import { Command, Yabai, t } from 'yabai'
 
 function fixture(mode, send) {
     const app = new Yabai({ transport: fixtureTransport({ async disconnect() {} }) })

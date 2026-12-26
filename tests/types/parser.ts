@@ -1,4 +1,4 @@
-import { Command, YabaiPlugin, Yabai, t, type InferOption, type InferInput, type TransportAdapter } from '../../src/index.js'
+import { Command, YabaiPlugin, Yabai, t, type InferOption, type InferInput, type TransportAdapter } from '../../packages/yabai/src/index.js'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T

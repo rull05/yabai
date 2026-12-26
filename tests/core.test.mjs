@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Command, t, parseFlags, validateOption } from '../dist/index.js'
-import { CommandRegistry } from '../dist/yabai/command-registry.js'
-import { mergeDeep, isPlainObject } from '../dist/utils/index.js'
-import { sortPrefixesDesc, buildPrefixCacheKey } from '../dist/command/prefix.js'
+import { Command, t, parseFlags, validateOption } from 'yabai'
+import { CommandRegistry } from '../packages/yabai/dist/yabai/command-registry.js'
+import { mergeDeep, isPlainObject } from '../packages/yabai/dist/utils/index.js'
+import { sortPrefixesDesc, buildPrefixCacheKey } from '../packages/yabai/dist/command/prefix.js'
 
 const logger = { info() {}, warn() {}, error() {} }
 const conn = { logger }
@@ -112,7 +112,7 @@ test('registry atomically replaces multiple exports and removes stale names', as
   const dir = await mkdtemp(join(tmpdir(), 'yabai-registry-'))
   const file = join(dir, 'commands.mjs')
   const registry = new CommandRegistry(logger)
-  const commandUrl = new URL('../dist/command/command.js', import.meta.url).href
+  const commandUrl = new URL('../packages/yabai/dist/command/command.js', import.meta.url).href
   const source = names => `import { Command } from ${JSON.stringify(commandUrl)};\n` + names.map((n,i) => `export const cmd${i} = new Command().name(${JSON.stringify(n)});`).join('\n')
   try {
     await writeFile(file, source(['one', 'two']))
