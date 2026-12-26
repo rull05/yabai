@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MemoryAdapter } from '../packages/adapter-memory/dist/index.js'
-import { testTransportConformance } from './conformance/transport.mjs'
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
+import { testTransportConformance } from '@yabaijs/adapter-testkit'
 
 const identity = { id: '9@lid' }
 

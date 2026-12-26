@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks'
-import { Command, t } from '../dist/index.js'
+import { Command, t } from 'yabai'
 
 const conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const bot = {}

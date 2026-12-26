@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Command, Yabai, YabaiMessage } from '../dist/index.js'
-import { CommandRegistry } from '../dist/yabai/command-registry.js'
+import { Command, Yabai, YabaiMessage } from 'yabai'
+import { CommandRegistry } from '../packages/yabai/dist/yabai/command-registry.js'
 
 const logger = { info() {}, warn() {}, error() {} }
 const conn = { logger }
@@ -154,7 +154,7 @@ test('hot reload invalidates old routing keys and retains old commands on invali
   const registry = new CommandRegistry(logger)
   const dir = await mkdtemp(join(tmpdir(), 'yabai-router-'))
   const file = join(dir, 'cmd.mjs')
-  const commandUrl = new URL('../dist/command/command.js', import.meta.url).href
+  const commandUrl = new URL('../packages/yabai/dist/command/command.js', import.meta.url).href
   const source = (name, alias) => `import { Command } from ${JSON.stringify(commandUrl)}; export const cmd = new Command().name(${JSON.stringify(name)}).alias(${JSON.stringify(alias)});`
   try {
     await writeFile(file, source('first', 'f'))

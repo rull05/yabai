@@ -1,4 +1,4 @@
-import { YabaiPlugin, t } from '../../dist/index.js'
+import { YabaiPlugin, t } from 'yabai'
 
 const name = t.string().min(3).max(80).required()
 const age = t.int().min(1).max(120).required()

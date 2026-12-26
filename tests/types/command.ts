@@ -1,4 +1,4 @@
-import { Command, t, type InferContext, type YabaiSender, type YabaiMessageKind } from '../../src/index.js'
+import { Command, t, type InferContext, type YabaiSender, type YabaiMessageKind } from '../../packages/yabai/src/index.js'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T

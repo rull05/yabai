@@ -2,7 +2,7 @@ import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Command, Yabai, YabaiPlugin, t } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, t } from 'yabai'
 
 const deferred = () => {
     let resolve, reject

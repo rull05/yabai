@@ -1,7 +1,7 @@
 import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, YabaiPlugin, t, describeSchemaTree, generateHelp, MANIFEST_VERSION } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, t, describeSchemaTree, generateHelp, MANIFEST_VERSION } from 'yabai'
 
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const fixture = () => new Yabai({ transport: fixtureTransport({ async connect() { throw new Error('do not connect') }, async disconnect() { throw new Error('do not disconnect') } }) }).useLogger(logger).usePrefix('!')
@@ -20,7 +20,7 @@ test('manifest snapshots are deterministic, deeply frozen, declaration-only and 
         .onApplicationStart(() => { starts++ }).compile().prism().scheduler({ limit: 8, maxQueue: 32 })
     const [m, second] = await Promise.all([app.getManifest(), app.getManifest()])
     assert.deepEqual(m, second); assert.equal(JSON.stringify(m), JSON.stringify(second)); freezeCheck(m)
-    assert.equal(m.manifestVersion, MANIFEST_VERSION); assert.equal(m.frameworkVersion, '2.0.0-alpha.2'); assert.equal(app.applicationPhase, 'prepared')
+    assert.equal(m.manifestVersion, MANIFEST_VERSION); assert.equal(m.frameworkVersion, '2.0.0-alpha.3'); assert.equal(app.applicationPhase, 'prepared')
     assert.equal(starts, 0); assert.equal(called, 0); assert.equal(loads, 1)
     assert.deepEqual(m.plugins.map(p => [p.name, p.dependencies]), [['common', []], ['a', ['common']], ['b', ['common']]])
     assert.deepEqual(m.commands[0].arguments.map(f => f.name), ['z', 'a'])

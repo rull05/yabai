@@ -4,7 +4,7 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.2 — Composable applications (development prerelease).** No native SDK is
+**2.0.0-alpha.3 — Monorepo foundation (development prerelease).** No native SDK is
 required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
 for runnable applications. See [plugin composition](docs/PLUGINS.md) and
 [alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.
@@ -46,30 +46,54 @@ The adapter discovers the account identity automatically after authentication.
 Use `pairing` in adapter options for pairing-code authentication. Credentials
 and native connection configuration stay outside the framework.
 
-| Package | State in alpha.2 |
+| Package | State in alpha.3 |
 | --- | --- |
 | `yabai` | Independent core candidate |
 | `@yabaijs/baileys-adapter` | Extracted normalized implementation; local package |
 | `@yabaijs/memory-adapter` | Offline testing adapter; local package |
+| `@yabaijs/adapter-testkit` | Shared transport conformance suite |
+| `create-yabai` | Project initializer |
 | `@yabaijs/zapo-adapter` | Planned, not implemented |
 
 No npm publication is performed by this change.
 
 ## Development
 
-Use Node.js 24 or the repository's supported newer environment.
+Use Node.js 24 or newer. The repository root is a private npm workspace, not the
+published `yabai` package. A single lockfile manages all workspace dependencies.
+
+Core-only development (no native WhatsApp SDK installed):
+
+```sh
+npm ci --workspace=yabai --workspace=@yabaijs/memory-adapter --workspace=@yabaijs/adapter-testkit --include-workspace-root
+npm test
+npm run test:core
+npm run test:declarations
+npm run test:transport-package
+```
+
+Full development (includes Baileys):
 
 ```sh
 npm ci
-npm test
-npm run test:core
-npm run test:transport-package
-npm --prefix packages/adapter-baileys install --ignore-scripts
+npm run build:all
 npm run test:adapter-sdk
+npm run test:scaffold
 ```
 
-The root tests intentionally run without installing a native SDK. The adapter
-suite and clean-consumer smoke tests require network access to install dependencies.
-See [transport contract](src/transport/contract.ts) and [adapter README](packages/adapter-baileys/README.md).
+To pack local releases, build first, then pack individual workspaces:
+
+```sh
+npm run build:all
+npm pack --workspace=yabai --ignore-scripts --pack-destination ..
+npm pack --workspace=@yabaijs/baileys-adapter --ignore-scripts --pack-destination ..
+```
+
+Install both tarballs into a separate application. The core tarball never requires
+Baileys; the Baileys adapter declares it as a peer dependency. Clean consumer
+smoke tests require network access or a populated npm cache.
+
+See [workspace guide](docs/V2-ALPHA-3.md), [transport contract](packages/yabai/src/transport/contract.ts)
+and [Baileys adapter](packages/baileys-adapter/README.md).
 
 License: MIT.

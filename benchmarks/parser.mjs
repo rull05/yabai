@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { t, lexCommand, parseFlags, bindArguments } from '../dist/index.js'
+import { t, lexCommand, parseFlags, bindArguments } from 'yabai'
 
 const options = { count: t.int().alias('n'), verbose: t.boolean().alias('v'), tags: t.array(t.string().required()), data: t.json(t.object({ active: t.boolean().required() }).required()) }
 const argumentsDef = { query: t.string().required(), tail: t.rest().default('') }

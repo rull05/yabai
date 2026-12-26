@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
-import { Command, MemoryConversationStore, SqliteConversationStore, Yabai } from '../dist/index.js'
+import { Command, MemoryConversationStore, SqliteConversationStore, Yabai } from 'yabai'
 import { registration } from '../examples/conversation/registration.mjs'
 
 const logger = { info() {}, warn() {}, error() {}, debug() {}, trace() {}, child() { return this } }

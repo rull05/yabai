@@ -1,7 +1,7 @@
 import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { Command, Yabai } from '../dist/index.js'
+import { Command, Yabai } from 'yabai'
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const conn = { logger, user: { id: '999@s.whatsapp.net' } }
 function fixture(enabled, hold) {

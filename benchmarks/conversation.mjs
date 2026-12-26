@@ -1,7 +1,7 @@
 import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { Command, Yabai } from '../dist/index.js'
+import { Command, Yabai } from 'yabai'
 
 const logger = { info() {}, warn() {}, error: console.error, trace() {}, debug() {}, child() { return this } }
 const app = new Yabai({ transport: fixtureTransport() }).useLogger(logger).usePrefix('!').useContextMode('prism')

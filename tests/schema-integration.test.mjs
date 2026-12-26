@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, t, ValidationError, parseFlags } from '../dist/index.js'
+import { Command, t, ValidationError, parseFlags } from 'yabai'
 
 const conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const message = (text, mentions = []) => ({

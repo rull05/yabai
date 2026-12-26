@@ -1,15 +1,19 @@
 {
-  "name": "yabai",
-  "version": "2.0.0-alpha.2",
-  "description": "",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "name": "yabai-workspace",
+  "version": "2.0.0-alpha.3",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/yabai",
+    "packages/memory-adapter",
+    "packages/baileys-adapter",
+    "packages/adapter-testkit",
+    "packages/create-yabai"
+  ],
   "scripts": {
-    "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "prepare": "npm run build",
-    "prepack": "npm run build",
-    "example:basic": "npm run build && npm --prefix examples/basic run start",
-    "example:command-register": "npm run build && npm --prefix examples/command-register run start",
+    "build": "npm run build --workspace=yabai",
+    "example:basic": "npm run build && npm run build:adapter-baileys && npm --prefix examples/basic run start",
+    "example:command-register": "npm run build && npm run build:adapter-baileys && npm --prefix examples/command-register run start",
     "test": "npm run build && npm run test:types && npm run build:adapter-memory && node --test tests/*.test.mjs",
     "test:types": "tsc -p tsconfig.types.json",
     "test:schema": "npm run build && node --test tests/schema*.test.mjs",
@@ -32,54 +36,14 @@
     "benchmark:message-binding": "npm run build && node benchmarks/message-binding.mjs",
     "test:transport-package": "npm run build && node tests/transport-pack-smoke.mjs",
     "test:core": "tsc -p tsconfig.core.json && node tests/core-declarations.mjs",
-    "build:adapter-memory": "tsc -p packages/adapter-memory/tsconfig.json",
-    "build:adapter-baileys": "npm --prefix packages/adapter-baileys run build",
-    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && node --test tests/adapter-sdk.test.mjs packages/adapter-baileys/tests/*.test.mjs && node tests/adapter-sdk-pack-smoke.mjs"
+    "build:adapter-memory": "npm run build --workspace=@yabaijs/memory-adapter",
+    "build:adapter-baileys": "npm run build --workspace=@yabaijs/baileys-adapter",
+    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && node --test tests/adapter-sdk.test.mjs packages/baileys-adapter/tests/*.test.mjs && node tests/adapter-sdk-pack-smoke.mjs",
+    "build:all": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys",
+    "test:workspace": "node --test tests/workspace.test.mjs"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/rull05/yabai.git"
-  },
-  "files": [
-    "dist/**/*"
-  ],
-  "keywords": [],
-  "author": "Rull05",
-  "license": "MIT",
-  "type": "module",
-  "bugs": {
-    "url": "https://github.com/rull05/yabai/issues"
-  },
-  "homepage": "https://github.com/rull05/yabai#readme",
   "devDependencies": {
-    "@types/fluent-ffmpeg": "^2.1.28",
     "@types/node": "^26.1.2",
     "typescript": "^7.0.2"
-  },
-  "dependencies": {
-    "axios": "^1.22.0",
-    "file-type": "^21.3.4",
-    "pino": "^9.14.0"
-  },
-  "bin": {
-    "yabai": "./dist/cli.js"
-  },
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./transport": {
-      "types": "./dist/transport/contract.d.ts",
-      "default": "./dist/transport/contract.js"
-    },
-    "./package.json": "./package.json",
-    "./cli": {
-      "types": "./dist/cli.d.ts",
-      "default": "./dist/cli.js"
-    }
-  },
-  "optionalDependencies": {
-    "fluent-ffmpeg": "^2.1.3"
   }
 }

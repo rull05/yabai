@@ -1,4 +1,4 @@
-import { Command, t, stop, type MacroConfig } from '../../src/index.js'
+import { Command, t, stop, type MacroConfig } from '../../packages/yabai/src/index.js'
 
 const security = new Command().scope('group').macro({
     adminOnly: (enabled: boolean) => ({

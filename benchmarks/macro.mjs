@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
-import { Command, t } from '../dist/index.js'
+import { Command, t } from 'yabai'
 
 const bot = {}, conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const message = () => ({

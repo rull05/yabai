@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Command, Yabai, t, stop } from '../dist/index.js'
+import { Command, Yabai, t, stop } from 'yabai'
 
 function fixture() {
     const bot = {}, errors = []
@@ -165,7 +165,7 @@ test('hot reload replaces a command group with a fresh scope snapshot', async ()
     const app = new Yabai({ transport: fixtureTransport() })
     const dir = await mkdtemp(join(tmpdir(), 'yabai-scope-'))
     const file = join(dir, 'group.mjs')
-    const source = label => `import { Command } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}\nexport const root = new Command().name('root').as('global').decorate('label', ${JSON.stringify(label)}).mount(c => c.name('child').action(ctx => ctx.label))`
+    const source = label => `import { Command } from ${JSON.stringify(new URL('../packages/yabai/dist/index.js', import.meta.url).href)}\nexport const root = new Command().name('root').as('global').decorate('label', ${JSON.stringify(label)}).mount(c => c.name('child').action(ctx => ctx.label))`
     try {
         await writeFile(file, source('old'))
         await app.loadCommand(file)

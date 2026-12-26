@@ -1,7 +1,7 @@
 import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import { performance } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
-import { Command, Yabai } from '../dist/index.js'
+import { Command, Yabai } from 'yabai'
 
 const jid = '12345@g.us', user = '123@lid', bot = '456@lid'
 const logger = { info() {}, warn() {}, error({ err }) { throw err }, trace() {}, debug() {}, child() { return this } }

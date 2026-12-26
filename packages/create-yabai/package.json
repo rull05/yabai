@@ -1,6 +1,6 @@
 {
   "name": "create-yabai",
-  "version": "2.0.0-alpha.2",
+  "version": "2.0.0-alpha.3",
   "description": "YabaiJS project initializer",
   "type": "module",
   "bin": {
@@ -11,7 +11,7 @@
     "README.md"
   ],
   "dependencies": {
-    "yabai": "2.0.0-alpha.2"
+    "yabai": "2.0.0-alpha.3"
   },
   "license": "MIT"
 }

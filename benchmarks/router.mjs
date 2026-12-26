@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
-import { Command } from '../dist/index.js'
-import { CommandRegistry } from '../dist/yabai/command-registry.js'
+import { Command } from 'yabai'
+import { CommandRegistry } from '../packages/yabai/dist/yabai/command-registry.js'
 
 const logger = { info() {}, warn() {}, error() {} }
 const conn = { logger }

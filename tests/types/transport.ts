@@ -1,4 +1,4 @@
-import { Yabai, type TransportAdapter, type TransportIngress, t } from '../../src/index.js'
+import { Yabai, type TransportAdapter, type TransportIngress, t } from '../../packages/yabai/src/index.js'
 const adapter: TransportAdapter = {
     name: 'typed', identity: { id: '9@lid' },
     async start(ingress: TransportIngress) {
@@ -13,10 +13,10 @@ new Yabai({ transport: adapter }).state('counter', 0).command('ping', c => c.arg
 // @ts-expect-error adapter configuration and native auth are mutually exclusive
 new Yabai({ transport: adapter, auth: {} })
 // @ts-expect-error invalid participant role
-const invalid: import('../../src/transport/contract.js').TransportParticipant = { id: '1@lid', role: 'owner' }
+const invalid: import('../../packages/yabai/src/transport/contract.js').TransportParticipant = { id: '1@lid', role: 'owner' }
 void invalid
 
-import type { TransportMediaSend, TransportMutation } from '../../src/transport/contract.js'
+import type { TransportMediaSend, TransportMutation } from '../../packages/yabai/src/transport/contract.js'
 const media: TransportMediaSend = { chatId: '1@lid', kind: 'image', source: Buffer.from('test') }
 const mutation: TransportMutation = { chatId: '1@lid', messageId: 'm', fromMe: true, kind: 'edit', text: 'updated' }
 // @ts-expect-error A pin requires a supported expiry.

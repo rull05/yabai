@@ -1,8 +1,8 @@
 import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { t, ValidationError, validateOptionAsync } from '../dist/options.js'
-import { Command, Yabai, YabaiPlugin } from '../dist/index.js'
+import { t, ValidationError, validateOptionAsync } from '../packages/yabai/dist/options.js'
+import { Command, Yabai, YabaiPlugin } from 'yabai'
 
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const conn = { logger }

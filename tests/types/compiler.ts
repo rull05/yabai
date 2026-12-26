@@ -1,4 +1,4 @@
-import { Command, Yabai, t, type TransportAdapter, type ExecutionMode, type ExecutionPlanInfo } from '../../src/index.js'
+import { Command, Yabai, t, type TransportAdapter, type ExecutionMode, type ExecutionPlanInfo } from '../../packages/yabai/src/index.js'
 export const command = new Command().name('wrap').arguments({ value: t.int().required() })
     .wrap(async (ctx, next) => {
         const value: number = ctx.args.value

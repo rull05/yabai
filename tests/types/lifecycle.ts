@@ -1,4 +1,4 @@
-import { Command, t, stop, skip, ExecutionError, type ExecutionOutcome, type GuardResult } from '../../src/index.js'
+import { Command, t, stop, skip, ExecutionError, type ExecutionOutcome, type GuardResult } from '../../packages/yabai/src/index.js'
 
 const command = new Command().name('run').scope('group')
     .state('count', 0)

@@ -1,4 +1,4 @@
-import { Command, Yabai, YabaiPlugin, type TransportAdapter, type ContextMode, type ContextRequirementInfo } from '../../src/index.js'
+import { Command, Yabai, YabaiPlugin, type TransportAdapter, type ContextMode, type ContextRequirementInfo } from '../../packages/yabai/src/index.js'
 
 declare const transport: TransportAdapter
 export const prismApp = new Yabai({ transport }).state('requests', 0).prism().compile()

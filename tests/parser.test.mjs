@@ -1,7 +1,7 @@
 import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, YabaiPlugin, t, lexCommand, parseFlags, bindArguments, quoteCommandArgument, ValidationError, stop } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, t, lexCommand, parseFlags, bindArguments, quoteCommandArgument, ValidationError, stop } from 'yabai'
 
 const logger = { warn() {}, error({err}) { throw err } }
 const conn = { logger }

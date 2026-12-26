@@ -1,7 +1,7 @@
 import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, YabaiPlugin, t, stop, skip, ExecutionError } from '../dist/index.js'
+import { Command, Yabai, YabaiPlugin, t, stop, skip, ExecutionError } from 'yabai'
 
 const fixture = mode => {
     const logs = [], replies = [], events = []

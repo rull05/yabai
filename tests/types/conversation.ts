@@ -1,4 +1,4 @@
-import { Command, Yabai, t } from '../../src/index.js'
+import { Command, Yabai, t } from '../../packages/yabai/src/index.js'
 
 declare const app: Yabai
 app.on('group.join', event => event.participantIds.map(id => id.toUpperCase()))
@@ -22,7 +22,7 @@ new Command().action(async ({ conversation }) => {
     return emoji
 })
 
-import { MemoryConversationStore, type ConversationResult, type ConversationSnapshot } from '../../src/index.js'
+import { MemoryConversationStore, type ConversationResult, type ConversationSnapshot } from '../../packages/yabai/src/index.js'
 
 export const workflows = app.useConversationStore(new MemoryConversationStore(), 'example')
     .command('register', seed => seed.action(async ({ conversation }) => {

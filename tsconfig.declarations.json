@@ -4,11 +4,5 @@
     "noEmit": false,
     "emitDeclarationOnly": true,
     "outDir": "./test-remote/declarations"
-  },
-  "exclude": [
-    "node_modules",
-    "dist",
-    "examples",
-    "test-remote"
-  ]
+  }
 }

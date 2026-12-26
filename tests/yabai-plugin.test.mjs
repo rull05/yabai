@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Yabai, YabaiPlugin, PluginError } from '../dist/index.js'
-import { MemoryAdapter } from '../packages/adapter-memory/dist/index.js'
+import { Yabai, YabaiPlugin, PluginError } from 'yabai'
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
 
 const code = expected => error => error instanceof PluginError && error.code === expected
 const memory = () => new MemoryAdapter({ identity: { id: '9@lid' } })

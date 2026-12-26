@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks'
-import { Command, t } from '../dist/index.js'
+import { Command, t } from 'yabai'
 const conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const bots = { dynamic: { executionMode: 'dynamic' }, compiled: { executionMode: 'compiled' } }
 const msg = text => ({ text, kind: 'private', sender: { id: 'sender' }, chat: { id: 'chat' }, mentions: [], key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } } })

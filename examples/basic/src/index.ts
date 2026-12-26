@@ -1,4 +1,3 @@
-import 'dotenv/config.js'
 import { Yabai } from 'yabai'
 import { useMultiFileAuthState } from 'baileys'
 import { createTransport } from '@yabaijs/baileys-adapter'

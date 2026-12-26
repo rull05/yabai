@@ -10,7 +10,7 @@ import type { ConcurrencyPolicy, SchedulerConfiguration } from './scheduler.js'
 import type { ParserPolicy } from './utils/flags.js'
 
 export const MANIFEST_VERSION = 1 as const
-export const FRAMEWORK_VERSION = '2.0.0-alpha.2' as const
+export const FRAMEWORK_VERSION = '2.0.0-alpha.3' as const
 export type ManifestField = Readonly<{ name: string; schema: SchemaTree }>
 export type ManifestPlugin = Readonly<{ name: string; dependencies: readonly string[]; commands: readonly string[]; startHooks: number; stopHooks: number }>
 export type ManifestCommand = Readonly<{

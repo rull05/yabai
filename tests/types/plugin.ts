@@ -1,4 +1,4 @@
-import { Yabai, YabaiPlugin, t, stop, type TransportAdapter, type PluginContext } from '../../src/index.js'
+import { Yabai, YabaiPlugin, t, stop, type TransportAdapter, type PluginContext } from '../../packages/yabai/src/index.js'
 
 declare const transport: TransportAdapter
 const db = { find: (id: string) => ({ id, name: 'Ada' }) }

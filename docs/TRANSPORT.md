@@ -1,12 +1,14 @@
 # Transport — Standalone Baileys Adapter (v1.17.6 development)
 
+> **Alpha.3 update:** See [workspace guide](V2-ALPHA-3.md) for the current package layout and build commands.
+
 > **Alpha.1 update:** The examples below use the independent v2 root and adapter factory. The remaining v1 history, entry-point table, capability comparison and migration discussion are archival; see [v2 architecture](V2-ALPHA-1.md) for the current contract.
 
 ## Status
 
-v1.17.6 builds the normalized adapter as a standalone [`@yabai-js/adapter-baileys` package](../packages/adapter-baileys/README.md). It uses only the public `yabai/transport` contract and Baileys, and does not load the legacy entry or its codec registration. Both the standalone and built-in factories use the same source. The package is tested by installing local tarballs; it has not been published to npm.
+v1.17.6 builds the normalized adapter as a standalone [`@yabai-js/adapter-baileys` package](../packages/baileys-adapter/README.md). It uses only the public `yabai/transport` contract and Baileys, and does not load the legacy entry or its codec registration. Both the standalone and built-in factories use the same source. The package is tested by installing local tarballs; it has not been published to npm.
 
-The tagged v1.17.3 release adds the standalone [memory adapter](../packages/adapter-memory/README.md) and a [reusable transport conformance suite](../tests/conformance/transport.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. v1.17.4 began the native migration through an opt-in factory; live WhatsApp checks are still open.
+The tagged v1.17.3 release adds the standalone [memory adapter](../packages/memory-adapter/README.md) and a [reusable transport conformance suite](../packages/adapter-testkit/index.mjs). The adapter implements the same public contract as external adapters, depends on Yabai only as a peer, and has no native runtime imports. For the independent tarball and strict consumer type check, run `npm run test:adapter-sdk`. v1.17.4 began the native migration through an opt-in factory; live WhatsApp checks are still open.
 
 v1.17.2 adds normalized quotes, mentions, media and selections. Optional operations cover media upload and download, button/list sends, message mutations and forwarding. Text-only adapters need no changes. Normalized content is read from its own envelope rather than through the legacy Baileys codec; existing native callers retain their compatibility path. Native migration continues in v1.17.4.
 
