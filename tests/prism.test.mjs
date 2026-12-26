@@ -85,7 +85,7 @@ test('parent requirements, guard changes and direct handler replacement are obse
     const child = new Command().name('leaf').action('initial')
     const root = new Command().name('root').mount(child)
     f.app.register(root); await f.dispatch('!root leaf'); assert.equal(f.fetches, 0)
-    child.handler[0] = ({ sender }) => sender.id
+    child.handler[0] = ({ sender }) => sender.lid
     await f.dispatch('!root leaf'); assert.equal(f.fetches, 1); assert.equal(f.replies.at(-1), user)
     f.app.caches.groups.delete(jid); root.guard(ctx => ctx.sender.isAdmin() || stop('denied'))
     await f.dispatch('!root leaf'); assert.equal(f.fetches, 2); assert.equal(f.replies.at(-1), 'denied')
@@ -95,7 +95,7 @@ test('parent requirements, guard changes and direct handler replacement are obse
 
 test('one group hydration is shared across candidate clones and concurrent messages', async () => {
     const f = fixture(); const contexts = []
-    f.app.register(new Command().name('first').alias('both').action(ctx => { contexts.push(ctx.chat); return ctx.sender.id }))
+    f.app.register(new Command().name('first').alias('both').action(ctx => { contexts.push(ctx.chat); return ctx.sender.lid }))
     f.app.register(new Command().name('second').alias('both').action(ctx => { contexts.push(ctx.chat); return ctx.chat.subject }))
     await f.dispatch('!both'); assert.equal(f.fetches, 1); assert.equal(contexts.length, 2); assert.equal(contexts[0], contexts[1])
     f.app.caches.groups.delete(jid)
@@ -118,7 +118,7 @@ test('basic redirects hydrate a protected target before execution; private messa
         const target = new Command().name('target').guard(({ sender }) => sender.isAdmin() || stop('denied')).action('secret')
         f.app.register(new Command().name('from').requires('basic').action(async ctx => { await ctx.redirect(target) }))
         await f.dispatch('!from'); assert.equal(f.fetches, 1); assert.deepEqual(f.replies, ['denied'])
-        f.app.register(new Command().name('private').action(ctx => ctx.sender.id))
+        f.app.register(new Command().name('private').action(ctx => ctx.sender.jid))
         await f.dispatch('!private', false); assert.equal(f.fetches, 1); assert.equal(f.replies.at(-1), '123@s.whatsapp.net')
     }
 })
@@ -149,7 +149,7 @@ test('transactional macro requirements are not installed after a failed expansio
 test('context-aware user schemas hydrate real mentions and quoted senders in both engines', async () => {
     for (const execution of ['dynamic', 'compiled']) {
         const f = fixture('prism', execution)
-        f.app.register(new Command().name('target').arguments({ target: t.user().fromContext().required() }).action(({ args }) => args.target.id))
+        f.app.register(new Command().name('target').arguments({ target: t.user().fromContext().required() }).action(({ args }) => args.target.lid))
         const mentioned = raw('!target')
         mentioned.message = { extendedTextMessage: { text: '!target', contextInfo: { mentionedJid: [user] } } }
         await f.app.handle(mentioned, f.conn)

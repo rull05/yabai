@@ -62,8 +62,18 @@ export type YabaiChat<Kind extends YabaiMessageKind> = Kind extends 'group'
   ? YabaiChatGroup
   : YabaiChatPrivate
 
-export type YabaiSenderGroup = Prettify<IdEntry & GroupSender<any>>
-export type YabaiSenderPrivate = Prettify<IdEntry & PrivateSender>
+/** Only known account aliases are present; a LID is not a phone number. */
+export type SenderIdentity = {
+  /** Full phone-number JID, e.g. 628123@s.whatsapp.net. */
+  jid?: string
+  /** Full linked ID, e.g. 123456@lid. */
+  lid?: string
+  /** Phone number digits without @s.whatsapp.net. */
+  pn?: string
+}
+
+export type YabaiSenderGroup = Prettify<GroupSender<any>>
+export type YabaiSenderPrivate = Prettify<PrivateSender>
 export type YabaiSender<Kind extends YabaiMessageKind> = Kind extends 'group'
   ? YabaiSenderGroup
   : YabaiSenderPrivate
@@ -91,7 +101,7 @@ export type AnyYabaiGroupParticipant =
   | YabaiGroupParticipant<'member'>
   | YabaiGroupParticipant<'superadmin'>
 
-export type YabaiGroupParticipant<R extends YabaiGroupParticipantRole> = IdEntry & {
+export type YabaiGroupParticipant<R extends YabaiGroupParticipantRole> = SenderIdentity & {
   role: R
   isAdmin(): boolean
   isSuperAdmin(): boolean

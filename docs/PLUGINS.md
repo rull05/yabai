@@ -15,7 +15,7 @@ const ping = new Yabai()
 export function createApp(transport: TransportAdapter, config: { OWNER_JID: string }) {
     return new Yabai({ transport })
         .withOptions({ prefix: '!' })
-        .extend(seed => seed.guard(({ sender }) => sender.pn === config.OWNER_JID))
+        .extend(seed => seed.guard(({ sender }) => sender.jid === config.OWNER_JID))
         .use(ping)
         .command('hello', c => c.action(({ greeting }) => greeting))
         .compile().prism()
@@ -66,7 +66,11 @@ const database = new YabaiPlugin({ name: 'database' })
 
 const profiles = new YabaiPlugin({ name: 'profiles' })
     .use(database)
-    .extend(seed => seed.resolve(({ sender, db }) => ({ user: db.find(sender.id) })))
+    .extend(seed => seed.resolve(({ sender, db }) => {
+        const address = sender.lid ?? sender.jid
+        if (!address) throw new Error('Missing sender identity')
+        return { user: db.find(address) }
+    }))
     .command('profile', seed => seed.action(({ user, store }) => {
         store.queries++
         return user.name

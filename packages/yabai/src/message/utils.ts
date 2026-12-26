@@ -27,7 +27,7 @@ export const parseSenderId = (msg: MessageEnvelope, conn: RuntimeConnection): Id
 
   if (key.fromMe)
     return {
-      id: jidNormalizedUser(conn.user?.lid),
+      id: jidNormalizedUser(conn.user?.lid) || jidNormalizedUser(conn.user?.id),
       pn: jidNormalizedUser(conn.user?.id),
     }
   if (key.participant) return { id: key.participant, pn: key.participantAlt ?? undefined }

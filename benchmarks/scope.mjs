@@ -3,7 +3,7 @@ import { Command, t } from 'yabai'
 
 const bot = {}, conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const message = text => ({
-    text, kind: 'private', sender: { id: 'test' }, chat: { id: 'chat' }, mentions: [],
+    text, kind: 'private', sender: { lid: 'test' }, chat: { id: 'chat' }, mentions: [],
     key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } },
 })
 function workload(depth, visibility) {

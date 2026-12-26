@@ -26,7 +26,7 @@ test('CLI inspects trusted modules without connecting, separates stdout/stderr, 
 
 test('CLI usage, doctor, benchmark and failure output have explicit exit codes', async t => {
     const dir = await temp(t), file = join(dir, 'app.mjs')
-    assert.equal(run('--version').stdout.trim(), '2.0.0-alpha.3'); assert.equal(run('manifest').status, 2); assert.equal(run('nope').status, 2)
+    assert.equal(run('--version').stdout.trim(), '2.0.0-alpha.3.1'); assert.equal(run('manifest').status, 2); assert.equal(run('nope').status, 2)
     assert.equal(typeof JSON.parse(run('doctor', '--json').stdout).sqlite, 'boolean')
     await writeFile(file, `import { Yabai } from ${JSON.stringify(new URL('../packages/yabai/dist/index.js', import.meta.url).href)}; export default () => new Yabai({transport:{name:'inspection',identity:{id:'1@lid'},async start(){},async stop(){},async sendText(){throw new Error('must not send')}}}).command('ping', c=>c.action('pong'))`)
     const bench = run('benchmark', '--app', file, '--iterations', '3', '--json')

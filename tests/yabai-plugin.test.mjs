@@ -15,7 +15,7 @@ for (const compiled of [false, true]) {
         const ping = new Yabai().command('ping', c => c.action('Pong!'))
         const adapter = memory()
         const config = { OWNER_JID: '628123@s.whatsapp.net' }
-        const app = root(adapter).extend(seed => seed.guard(({ sender }) => sender.pn === config.OWNER_JID)).use(ping)
+        const app = root(adapter).extend(seed => seed.guard(({ sender }) => sender.jid === config.OWNER_JID)).use(ping)
         if (compiled) app.compile().prism()
         assert.equal(ping.hasTransport, false)
         assert.equal(ping.transportInfo, undefined)

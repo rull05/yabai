@@ -5,10 +5,13 @@ export const kick = new Command()
     .scope('group')
     .guard(({ sender }) => sender.isAdmin() || stop('Permission denied'))
     .arguments({ target: t.user().fromContext().required() })
-    .authorize(({ chat, args }) => chat.bot.isAdmin() && args.target.id !== chat.bot.id)
+    .authorize(({ chat, args }) => chat.bot.isAdmin() &&
+        !(args.target.lid && args.target.lid === chat.bot.lid) &&
+        !(args.target.jid && args.target.jid === chat.bot.jid))
     .cooldown({ duration: 5_000, scope: 'sender', response: 'Please wait' })
     .action(async ({ chat, args }) => {
-        return await chat.kick(args.target.id) ? 'User removed' : 'Unable to remove user'
+        const address = args.target.lid ?? args.target.jid
+        return address && await chat.kick(address) ? 'User removed' : 'Unable to remove user'
     })
 
 // Keep the example exported: declaration emit must preserve the command's

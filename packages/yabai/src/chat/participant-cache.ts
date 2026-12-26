@@ -24,8 +24,11 @@ export const getParticipantIndex = (
   const byId = new Map<string, AnyYabaiGroupParticipant>()
   const list = metadata.participants.map((p) => {
     const participant = new GroupParticipant(yabai, p)
-    byId.set(participant.id, participant)
-    if (participant.pn) byId.set(participant.pn, participant)
+    for (const address of [participant.lid, participant.jid]) {
+      if (!address) continue
+      if (byId.has(address)) throw new Error('Duplicate transport participant identity')
+      byId.set(address, participant)
+    }
     return participant
   })
 

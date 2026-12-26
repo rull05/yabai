@@ -4,7 +4,7 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.3 — Monorepo foundation (development prerelease).** No native SDK is
+**2.0.0-alpha.3.1 — Explicit sender identity (development prerelease).** No native SDK is
 required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
 for runnable applications. See [plugin composition](docs/PLUGINS.md) and
 [alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.

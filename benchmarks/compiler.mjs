@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks'
 import { Command, t } from 'yabai'
 const conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const bots = { dynamic: { executionMode: 'dynamic' }, compiled: { executionMode: 'compiled' } }
-const msg = text => ({ text, kind: 'private', sender: { id: 'sender' }, chat: { id: 'chat' }, mentions: [], key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } } })
+const msg = text => ({ text, kind: 'private', sender: { lid: 'sender' }, chat: { id: 'chat' }, mentions: [], key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } } })
 const plain = new Command().name('run').action(() => {})
 const guarded = new Command().name('run').guard(() => true).action(() => {})
 const validated = new Command().name('run').guard(() => true)

@@ -5,7 +5,7 @@ import { normalizedContent } from '../transport/envelope.js'
 import type { TransportMedia, TransportSelection } from '../transport/contract.js'
 
 import type { MessageContent, MessageRelayOptions, MessageSendOptions, MessageBody, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
-import { areJidsSameUser, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
+import { areJidsSameUser, generateMessageIDV2, getContentType, isJidGroup, isLidUser, jidNormalizedUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
 
 import type { Yabai } from '../yabai/yabai.js'
 import {
@@ -184,7 +184,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       remoteJid: this.chat.id,
       id: this.webMessage.key?.id || generateMessageIDV2(this._conn.user?.id),
       fromMe: true,
-      participant: this.isGroup() ? this.sender.id : undefined,
+      participant: this.isGroup() ? (this.webMessage.key.participant ?? this.sender.lid ?? this.sender.jid) : undefined,
     }
 
     return {
@@ -355,15 +355,14 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     const mentions = getMentions(innerMessage)
     if (chat.isGroup()) {
       return mentions.map((id) => {
-        const participant = (chat as GroupChat).findParticipant(id)
+        const participant = (chat as GroupChat).findParticipant(jidNormalizedUser(id))
         if (!participant) return this.buildPrivateSender({ id })
         return this.buildGroupSender(
           chat as GroupChat,
           {
-            id: participant.id,
-            pn: participant.pn,
+            id,
           },
-          participant.pn?.split('@')[0] || participant.id.split('@')[0]!,
+          participant.pn ?? participant.lid?.split('@')[0],
         )
       })
     }

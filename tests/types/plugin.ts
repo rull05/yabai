@@ -9,7 +9,11 @@ export const database = new YabaiPlugin({ name: 'database' })
     .onStop(({ store }) => { store.queries = 0 })
 export const security = new YabaiPlugin({ name: 'security' })
     .use(database)
-    .extend(seed => seed.resolve(({ db, sender }) => ({ user: db.find(sender.id) })))
+    .extend(seed => seed.resolve(({ sender, db }) => {
+        const address = sender.lid ?? sender.jid
+        if (!address) throw new Error('Missing sender identity')
+        return { user: db.find(address) }
+    }))
     .extend(seed => seed.macro({ quota: (duration: number) => ({ cooldown: { duration, scope: 'sender' as const } }) }))
     .command('profile', seed => seed.action(({ user, store }) => { store.queries++; return user.name }))
 
@@ -66,7 +70,7 @@ const context: PluginContext<typeof app['~Singleton']> = app.applicationContext
 const n: number = context.store.requests
 
 // Named public types should remain portable when exporting applications and plugins.
-export const guarded = new YabaiPlugin({ name: 'guarded' }).extend(seed => seed.guard(({ sender }) => !!sender.id || stop()))
+export const guarded = new YabaiPlugin({ name: 'guarded' }).extend(seed => seed.guard(({ sender }) => !!(sender.lid ?? sender.jid) || stop()))
 export const dynamicPlugin = new YabaiPlugin({ name: 'lazy' }).use(() => import('./plugin-fixture.js'))
 export const dynamicApp = new Yabai({ transport }).use(() => import('./plugin-fixture.js'))
     .command('test', seed => seed.action(({ label }) => { const s: string = label; return s }))

@@ -179,7 +179,7 @@ test('normalized quoted media, mentions and selections use the same command and 
     f.app.prism().compile()
         .register(new Command().name('inspect').action(async ctx => {
             saved = ctx.quoted
-            seen.push([ctx.mentions[0].id, saved.sender.id, saved.type, saved.text, saved.mimetype, saved.media.fileName, saved.isDownloadable()])
+            seen.push([ctx.mentions[0].lid, saved.sender.lid, saved.type, saved.text, saved.mimetype, saved.media.fileName, saved.isDownloadable()])
             seen.push(String(await saved.download()), await text(await saved.download('stream')))
         }))
         .register(new Command().name('choose').requires('basic').action(async ({ conversation }) => {

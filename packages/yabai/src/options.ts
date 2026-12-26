@@ -275,7 +275,7 @@ export class UserOption<P extends Presence = 'optional'> extends Schema<Sender, 
     if (typeof value !== 'string' || !/^@\d+$/.test(value)) invalid('mention', 'Invalid user mention; expected @ followed by digits')
     if (!context) invalid('context', 'User validation requires message context')
     const id = value.slice(1)
-    const user = context.mentions.find(mention => [mention.id, mention.pn].some(jid => jid?.split('@')[0]?.split(':')[0] === id))
+    const user = context.mentions.find(mention => [mention.lid, mention.jid].some(jid => jid?.split('@')[0]?.split(':')[0] === id))
     if (!user) invalid('user_not_found', 'User not found in message mentions')
     return user
   }

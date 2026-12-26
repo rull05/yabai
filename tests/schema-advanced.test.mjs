@@ -85,9 +85,9 @@ test('transforms preserve presence, validate raw defaults, and keep contextual u
     assert.equal(schema.default('bad').safeParse(undefined).success, false)
     assert.equal(schema.optional().parse(undefined), undefined)
     assert.equal(schema.required().safeParse(undefined).success, false)
-    const sender = { id: '123@lid' }
-    const user = t.transform(t.user().fromContext().required(), u => u.id)
-    assert.equal(user.parse(undefined, { context: { mentions: [sender] } }), sender.id)
+    const sender = { lid: '123@lid' }
+    const user = t.transform(t.user().fromContext().required(), u => u.lid)
+    assert.equal(user.parse(undefined, { context: { mentions: [sender] } }), sender.lid)
     assert.equal(user.optional().parse(undefined, { context: { mentions: [] } }), undefined)
     assert.equal(user.safeParse(undefined).success, false)
     assert.throws(() => t.transform(t.int(), async n => n).parse(1), /transformAsync/)

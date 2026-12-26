@@ -20,8 +20,8 @@ const moderation = new Command().name('kick').use(security)
     .configure({ adminOnly: true, cooldown: 5000 })
     .arguments({ target: t.user().fromContext().required() })
     .action(async ({ chat, args }) => {
-        await chat.kick(args.target.id)
-        return 'User removed'
+        const address = args.target.lid ?? args.target.jid
+        return address && await chat.kick(address) ? 'User removed' : 'Unable to remove user'
     })
 ```
 

@@ -4,7 +4,7 @@ import { Command, t } from 'yabai'
 const conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const bot = {}
 const message = text => ({
-    text, kind: 'private', sender: { id: 'test' }, chat: { id: 'chat' }, mentions: [],
+    text, kind: 'private', sender: { lid: 'test' }, chat: { id: 'chat' }, mentions: [],
     key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } },
 })
 const plain = new Command().name('run').action(() => {})

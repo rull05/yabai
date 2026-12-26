@@ -21,7 +21,7 @@ const search = new Command()
     .arguments({ query: t.string().trim().nonempty().required() })
     .action(ctx => {
         const { limit, mode, verbose, target } = ctx.options
-        return `${ctx.args.query}: ${limit}/${mode}/${verbose}/${target?.id ?? 'none'}`
+        return `${ctx.args.query}: ${limit}/${mode}/${verbose}/${target?.lid ?? target?.jid ?? 'none'}`
     })
 ```
 

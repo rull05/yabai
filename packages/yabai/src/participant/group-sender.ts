@@ -2,7 +2,7 @@ import assert from 'node:assert'
 import { format } from 'node:util'
 
 import type { MessageEnvelope } from '../transport/types.js'
-import { jidDecode } from '../transport/protocol.js'
+import { senderIdentity } from './identity.js'
 
 import type { Yabai } from '../yabai/yabai.js'
 
@@ -14,7 +14,6 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
   extends GroupParticipant<R>
   implements YabaiSender<'group'>
 {
-  pn?: string
   user: string
   pushName?: string
 
@@ -26,25 +25,19 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
     pushName?: string,
   ) {
   
-    const primary = chat.findParticipant(id)
-    const alternate = pn ? chat.findParticipant(pn) : undefined
-    const participant = primary ?? alternate
-    if (participant) {
-      if ((primary && alternate && primary !== alternate) ||
-          (id.endsWith('@lid') && participant.id.endsWith('@lid') && id !== participant.id) ||
-          (pn && pn !== id && participant.pn && pn !== participant.pn)) {
-        throw new Error('Conflicting transport participant identities')
-      }
+    const aliases = senderIdentity(id, pn)
+    const byLid = aliases.lid ? chat.findParticipant(aliases.lid) : undefined
+    const byJid = aliases.jid ? chat.findParticipant(aliases.jid) : undefined
+    if (byLid && byJid && byLid !== byJid) {
+      throw new Error('Conflicting transport participant identities')
     }
-    assert(
-      participant,
-      `Participant not found: ${format({ id, pn })} on ${format(chat.participants())}`,
-    )
+    const participant = byLid ?? byJid
+    assert(participant, `Participant not found: ${format({ id, pn })}`)
+    // Verify both namespaces before accepting any role from group metadata.
+    const merged = senderIdentity(aliases.lid, aliases.jid, participant.lid, participant.jid)
     super(yabai, participant)
-    this.id = id
-    this.pn = pn || participant.pn
-    const jid = jidDecode(this.pn || this.id)
-    this.user = jid!.user
+    Object.assign(this, merged)
+    this.user = this.pn ?? this.lid?.split('@')[0] ?? ''
     this.pushName = pushName ? pushName : message.pushName ?? undefined
   }
 

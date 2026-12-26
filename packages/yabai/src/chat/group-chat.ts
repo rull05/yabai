@@ -43,10 +43,9 @@ export class GroupChat implements YabaiChat<'group'> {
     this.#groupMetadata = groupMetadata
     Object.assign(this, metadata)
 
-    const botId = jidNormalizedUser(conn.user?.lid)
-    const bot = botId ? this.#index.byId.get(botId) : undefined
-    assert(bot, 'Bot not found in group participants this should not be happen')
-    this.bot = new GroupSender(yabai, this, { id: bot.id, pn: bot.pn }, message)
+    const botId = jidNormalizedUser(conn.user?.lid) || jidNormalizedUser(conn.user?.id)
+    const botJid = jidNormalizedUser(conn.user?.id)
+    this.bot = new GroupSender(yabai, this, { id: botId, pn: botJid || undefined }, message)
   }
 
   
