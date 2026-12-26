@@ -1,10 +1,11 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { Command, Yabai, t } from '../dist/index.js'
 
 function fixture(mode, send) {
-    const app = new Yabai({ auth: {}, baileys: () => ({ async disconnect() {} }) })
+    const app = new Yabai({ transport: fixtureTransport({ async disconnect() {} }) })
         .useExecutionMode(mode).useContextMode('prism').usePrefix('!').scheduler({ limit: 1 })
     let seq = 0
     const group = '123@g.us', owner = '42@s.whatsapp.net'

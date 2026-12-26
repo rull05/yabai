@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, TransportUnsupportedError } from 'yabai/core'
+import { Command, Yabai, TransportUnsupportedError } from 'yabai'
 
 const user = { id: '1@lid', phone: '100@s.whatsapp.net' }
 const group = '123@g.us'

@@ -1,6 +1,6 @@
-import { Command, Yabai, t, describeSchemaTree, generateHelp, type ApplicationManifest, type SchemaTree, type AuthState } from '../../src/index.js'
-declare const auth: AuthState
-const app = new Yabai({ auth }).model({ input: t.object({ value: t.int().required() }).required() }).command('check', seed => seed.arguments({ input: 'input' }).action(({ args }) => String(args.input.value)))
+import { Command, Yabai, t, describeSchemaTree, generateHelp, type ApplicationManifest, type SchemaTree, type TransportAdapter } from '../../src/index.js'
+declare const transport: TransportAdapter
+const app = new Yabai({ transport }).model({ input: t.object({ value: t.int().required() }).required() }).command('check', seed => seed.arguments({ input: 'input' }).action(({ args }) => String(args.input.value)))
 const manifest: ApplicationManifest = await app.getManifest()
 const tree: SchemaTree = describeSchemaTree(t.array(t.int()).required())
 const help: string = generateHelp(manifest, { scope: 'private' })

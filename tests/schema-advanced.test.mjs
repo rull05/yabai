@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { t, ValidationError, validateOptionAsync } from '../dist/options.js'
@@ -7,7 +8,7 @@ const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child
 const conn = { logger }
 const msg = text => ({ text, kind: 'private', mentions: [], quoted: null, clone(overrides = {}) { return { ...this, ...overrides } } })
 const run = (cmd, text) => cmd.handle({}, msg(text), conn, '!')
-const appFixture = () => new Yabai({ auth: Promise.resolve({}), baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) }).useLogger(logger).usePrefix('!')
+const appFixture = () => new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) }).useLogger(logger).usePrefix('!')
 const send = (app, text) => app.handle({ key: { remoteJid: '12345@s.whatsapp.net', id: 'test' }, message: { conversation: text } }, conn)
 const errorPath = (schema, input) => schema.safeParse(input).errors.map(e => e.path)
 

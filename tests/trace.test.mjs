@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Command, Yabai, YabaiPlugin, t, stop, skip } from '../dist/index.js'
@@ -10,7 +11,7 @@ function fixture(mode = 'dynamic', observe = true) {
     const events = [], replies = [], errors = []
     let fetches = 0, failMetadata = false, failSend = false
     const logger = { info() {}, warn() {}, error(...args) { errors.push(args) }, trace() {}, debug() {}, child() { return this } }
-    const app = new Yabai({ auth: {}, baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) })
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) })
         .useLogger(logger).usePrefix('!').useExecutionMode(mode).prism()
     if (observe) app.trace(s => s.onSpan(event => { events.push(event) }))
     const conn = { logger, user: { id: '456@s.whatsapp.net', lid: bot }, async groupMetadata(id) {

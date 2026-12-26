@@ -1,5 +1,7 @@
 # Transport — Standalone Baileys Adapter (v1.17.6 development)
 
+> **Alpha.1 update:** The examples below use the independent v2 root and adapter factory. The remaining v1 history, entry-point table, capability comparison and migration discussion are archival; see [v2 architecture](V2-ALPHA-1.md) for the current contract.
+
 ## Status
 
 v1.17.6 builds the normalized adapter as a standalone [`@yabai-js/adapter-baileys` package](../packages/adapter-baileys/README.md). It uses only the public `yabai/transport` contract and Baileys, and does not load the legacy entry or its codec registration. Both the standalone and built-in factories use the same source. The package is tested by installing local tarballs; it has not been published to npm.
@@ -26,7 +28,7 @@ The package's historical `yabai/dist/*` paths are retained for compatibility, bu
 ## Adapter example (local, no WhatsApp connection)
 
 ```ts
-import { Yabai, type TransportAdapter, type TransportIngress } from 'yabai/core'
+import { Yabai, type TransportAdapter, type TransportIngress } from 'yabai'
 
 let ingress!: TransportIngress
 const adapter: TransportAdapter = {
@@ -50,20 +52,18 @@ await ingress.receive({ id: 'in-1', chatId: '1@lid', sender: { id: '1@lid' }, te
 await app.stop()
 ```
 
-Adapters own their authentication, transport resources, event normalization and trusted identity mapping. `identity` is snapshotted when the app is constructed; create a new app if the authenticated account changes. The constructor rejects mixing native authentication and a normalized adapter. `start(ingress)` must resolve once ready and must not await ingestion inside startup. Deliver messages after `app.run()` settles (managed startup does not admit messages before it finishes). `stop()` must be idempotent, settle its own resources, and may be called following partial startup failure. A stop requested while start is pending waits for start to settle; there is no forced interruption of a hung transport start. Failed cleanup blocks restart until successful cleanup (managed application phase rules also apply). Old-generation callbacks are ignored. Adapters must not reuse a live instance across applications.
+Adapters own their authentication, transport resources, event normalization and trusted identity mapping. `identity` must be available once `start` resolves; it is snapshotted for that application run and must remain stable until stop. The constructor requires a transport adapter; native authentication belongs in the adapter. `start(ingress)` must resolve once ready and must not await ingestion inside startup. Deliver messages after `app.run()` settles (managed startup does not admit messages before it finishes). `stop()` must be idempotent, settle its own resources, and may be called following partial startup failure. A stop requested while start is pending waits for start to settle; there is no forced interruption of a hung transport start. Failed cleanup blocks restart until successful cleanup (managed application phase rules also apply). Old-generation callbacks are ignored. Adapters must not reuse a live instance across applications.
 
 ## Opt-in normalized Baileys
 
 ```ts
-import { Yabai } from 'yabai/core'
-import { createBaileysTransport } from 'yabai/baileys'
+import { Yabai } from 'yabai'
+import { createTransport } from '@yabaijs/baileys-adapter'
 import { useMultiFileAuthState } from 'baileys'
 
 const auth = await useMultiFileAuthState('auth_info')
-const transport = createBaileysTransport({
+const transport = createTransport({
     auth,
-    // Set the exact canonical PN or LID of the account you intend to pair.
-    identity: { id: '628123456789@s.whatsapp.net' },
 })
 const app = new Yabai({ transport }).usePrefix('!')
     .command('ping', c => c.action('pong'))
@@ -71,7 +71,7 @@ const app = new Yabai({ transport }).usePrefix('!')
 await app.run()
 ```
 
-The factory waits for the socket to open and verifies the configured identity against the account reported by Baileys. If the identity includes a phone alias, both IDs must match. The initial connection has an optional `startupTimeout` (defaults to two minutes). On reconnect, the adapter verifies identity again and invalidates the core group cache. For logout cleanup, supply `removeCreds` through your auth provider if needed; use `app.stop()` between runs. The shared v1.18.4 [connection lifecycle](CONNECTION-LIFECYCLE.md) documents retry decisions, ordered auth writes and startup failure diagnostics.
+The factory waits for the socket to open and discovers the authenticated account identity from Baileys. No identity is required in the adapter options. If a reconnect does not report the same account and known aliases, it is rejected. The initial connection has an optional `startupTimeout` (defaults to two minutes). On reconnect, the adapter verifies identity again and invalidates the core group cache. For logout cleanup, supply `removeCreds` through your auth provider if needed; use `app.stop()` between runs. The shared v1.18.4 [connection lifecycle](CONNECTION-LIFECYCLE.md) documents retry decisions, ordered auth writes and startup failure diagnostics.
 
 This path normalizes text, mentions, button/list selections, incoming reactions and group snapshots. Text replies quote the original native message while it remains in the bounded, per-connection cache (1,024 entries). Missing quotes reject explicitly. v1.17.5 adds ordinary image, video, audio, sticker and document messages, with native upload and buffer/stream downloads. Wrapped view-once or expiring media is not exposed on this path. Media references are scoped to the original chat and message, and are invalidated on cache eviction or reconnect. The same cache backs edits, deletes, reactions, pins and forwarding; the adapter verifies the stored sender and uses the original native key. Unsupported media fields reject rather than being dropped (for example, audio captions). Inbound protocol edits, quoted-message hydration and interactive sends remain on the legacy path. Group moderation checks the per-participant status returned by Baileys; some changes can already have happened if the server reports a partial failure.
 

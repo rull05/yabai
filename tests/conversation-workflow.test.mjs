@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
@@ -13,7 +14,7 @@ const owner = '42@s.whatsapp.net'
 const step = { step: 'confirm', data: { name: 'Ada' } }
 
 function fixture(disconnect = async () => {}, overrides = {}) {
-    const app = new Yabai({ auth: {}, baileys: () => ({ async connect() {}, disconnect }) })
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, disconnect }) })
         .useLogger(logger).usePrefix('!').prism()
     const replies = []
     const conn = {
@@ -214,6 +215,7 @@ test('standalone shutdown drains a submitted write and command finalization befo
         await conversation.workflow('test').advance(null, step)
     }).onError((_, error) => { events.push(error.message) })
         .onFinally(async () => { await tick(); events.push('finalize') }))
+    await app.run()
     const action = send('!flow', '1')
     await started
     const stopping = app.stop()

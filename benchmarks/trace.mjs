@@ -1,3 +1,4 @@
+import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { resolve } from 'node:path'
@@ -9,7 +10,7 @@ const logger = { info() {}, warn() {}, error({ err }) { throw err }, trace() {},
 const raw = text => ({ key: { remoteJid: '123@s.whatsapp.net', id: 'bench' }, message: { conversation: text } })
 const conn = { logger, user: { id: '456@s.whatsapp.net' } }
 function fixture(lib, mode, workload) {
-    const app = new lib.Yabai({ auth: {}, baileys: () => ({}) }).useLogger(logger).usePrefix('!').compile().prism()
+    const app = new lib.Yabai({ transport: fixtureTransport() }).useLogger(logger).usePrefix('!').compile().prism()
     let actions = 0, observed = 0
     const command = new lib.Command().name('run')
     if (workload === 'structured') command.guard(() => true).arguments({ query: lib.t.string().required() })

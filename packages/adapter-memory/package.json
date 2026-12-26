@@ -1,6 +1,6 @@
 {
-  "name": "@yabai-js/adapter-memory",
-  "version": "1.17.3",
+  "name": "@yabaijs/memory-adapter",
+  "version": "2.0.0-alpha.1",
   "description": "In-process WhatsApp transport for testing Yabai applications",
   "type": "module",
   "license": "MIT",
@@ -10,8 +10,11 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "peerDependencies": {
-    "yabai": "^1.17.2"
+    "yabai": "2.0.0-alpha.1"
   }
 }

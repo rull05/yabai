@@ -6,10 +6,8 @@ import { buildSocketConnection, type NativeAuthState, type NativePairingOptions 
 import { TransportUnsupportedError } from 'yabai/transport'
 import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from 'yabai/transport'
 
-export interface BaileysTransportOptions {
+export interface TransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
-    /** The expected identity of the already paired account. */
-    readonly identity: TransportIdentity
     readonly startupTimeout?: number
     readonly pairing?: NativePairingOptions
 }
@@ -19,7 +17,9 @@ const deviceUser = /^\d+(?:_\d+)?(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/
 const group = /^\d+(?:-\d+)?@g\.us$/
 
 function canonical(value?: string | null): string | undefined {
-    return value && deviceUser.test(value) ? jidNormalizedUser(value) : undefined
+    if (!value || !deviceUser.test(value)) return
+    const normalized = jidNormalizedUser(value)
+    return user.test(normalized) ? normalized : undefined
 }
 
 function normalizeIdentity(id?: string | null, alt?: string | null): TransportIdentity | undefined {
@@ -68,12 +68,12 @@ function normalizeText(raw: WAMessage, bot: TransportIdentity): TransportMessage
 }
 
 /** Opt-in Baileys transport using the same contract as external adapters. */
-export function createBaileysTransport(options: BaileysTransportOptions, createSocket: typeof makeWASocket = makeWASocket,
+export function createTransport(options: TransportOptions, createSocket: typeof makeWASocket = makeWASocket,
     download: typeof downloadMediaMessage = downloadMediaMessage): TransportAdapter {
-    const bot = Object.freeze({ ...options.identity })
-    if (!user.test(bot.id) || (bot.phone !== undefined &&
-        (!/^\d+@s\.whatsapp\.net$/.test(bot.phone) || (!bot.id.endsWith('@lid') && bot.id !== bot.phone)))) {
-        throw new TypeError('Invalid expected Baileys transport identity')
+    let bot: TransportIdentity | undefined
+    function account(): TransportIdentity {
+        if (!bot) throw new Error('Baileys transport identity is not available before startup')
+        return bot
     }
     const timeout = options.startupTimeout ?? 120_000
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid Baileys startup timeout')
@@ -111,13 +111,13 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
                 for (const raw of event.messages) {
                     const attachment = nativeMedia(raw)
                     if (attachment) {
-                        const source = sender(raw.key, bot)
+                        const source = sender(raw.key, account())
                         if (!source) continue
                         const mediaId = remember(source.chatId, source.id, raw, true)!
                         batch.push({ ...source, text: attachment.text, media: { ...attachment.media, id: mediaId } })
                         continue
                     }
-                    const message = normalizeText(raw, bot)
+                    const message = normalizeText(raw, account())
                     if (!message) continue
                     remember(message.chatId, message.id, raw)
                     batch.push(message)
@@ -128,9 +128,11 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
         socket.ev.on('messages.reaction', entries => {
             for (const { key, reaction } of entries) {
                 if (!reaction.key || !key?.id || key.remoteJid !== reaction.key.remoteJid) continue
-                const source = sender(reaction.key, bot)
+                const receiver = connected()
+                if (!receiver) continue
+                const source = sender(reaction.key, account())
                 if (!source) continue
-                try { connected()?.reaction({ ...source, targetId: key.id, text: reaction.text ?? '' }) }
+                try { receiver.reaction({ ...source, targetId: key.id, text: reaction.text ?? '' }) }
                 catch (err) { logger.error({ err }, 'Normalized Baileys reaction delivery failed') }
             }
         })
@@ -174,7 +176,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
     function resolveTarget(target: TransportMessageTarget): WAMessage {
         const raw = messages.get(messageKey(target.chatId, target.messageId))?.raw
         if (!raw) throw new Error('Baileys target message is no longer available')
-        const source = sender(raw.key, bot)
+        const source = sender(raw.key, account())
         if (!source || source.chatId !== target.chatId || source.fromMe !== target.fromMe || (group.test(target.chatId) &&
             (!target.participantId || (target.participantId !== source.sender.id && target.participantId !== source.sender.phone)))) {
             throw new Error('Baileys target no longer matches the requested sender')
@@ -184,7 +186,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
 
     return {
         name: 'baileys',
-        identity: bot,
+        get identity() { return account() },
         async start(receiver) {
             if (ingress) throw new Error('Baileys transport is already started')
             ingress = receiver
@@ -194,15 +196,21 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
                     rejectStartup = reject
                     timer = setTimeout(() => reject(new Error('Baileys transport startup timed out')), timeout)
                     void connection.connect(candidate => {
-                        const ids = new Set([canonical(candidate.user?.id), canonical(candidate.user?.lid)])
-                        if (!ids.has(bot.id) || (bot.phone && !ids.has(bot.phone))) {
-                            reject(new Error('Connected Baileys account does not match the expected identity'))
-                            // On reconnect the startup promise is already settled. Do not publish this socket.
+                        if (ingress !== receiver || ready === candidate) return
+                        const discovered = normalizeIdentity(candidate.user?.id, candidate.user?.lid)
+                        const ids = new Set([discovered?.id, discovered?.phone])
+                        if (!discovered || (bot && (!ids.has(bot.id) || (bot.phone && !ids.has(bot.phone))))) {
+                            const error = new Error(!discovered ? 'Baileys did not report a valid authenticated identity' : 'Baileys account changed during reconnect')
+                            reject(error)
+                            logger.error({ err: error }, 'Baileys account identity validation failed')
+                            // Never publish a different account into an active application session.
+                            ready = undefined
+                            messages.clear()
+                            receiver.invalidateGroups?.()
                             void connection.disconnect().catch(err => logger.error({ err }, 'Baileys disconnect failed'))
                             return
                         }
-                        if (ingress !== receiver) return
-                        if (ready === candidate) return
+                        bot ??= Object.freeze(discovered)
                         messages.clear()
                         ready = candidate
                         receiver.invalidateGroups?.()
@@ -220,6 +228,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
             ingress = undefined
             latest = undefined
             ready = undefined
+            bot = undefined
             messages.clear()
             await connection.disconnect(error)
         },
@@ -259,7 +268,7 @@ export function createBaileysTransport(options: BaileysTransportOptions, createS
         },
         async forwardMessage(request) {
             const raw = resolveTarget(request.source)
-            if (!nativeMedia(raw) && (raw.message !== normalizeMessageContent(raw.message) || !normalizeText(raw, bot))) throw new TransportUnsupportedError('forwarding this Baileys message')
+            if (!nativeMedia(raw) && (raw.message !== normalizeMessageContent(raw.message) || !normalizeText(raw, account()))) throw new TransportUnsupportedError('forwarding this Baileys message')
             return send({ chatId: request.chatId }, { forward: raw })
         },
         async groupParticipantsUpdate(chatId, participants, action) {

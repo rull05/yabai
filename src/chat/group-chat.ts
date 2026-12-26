@@ -46,7 +46,7 @@ export class GroupChat implements YabaiChat<'group'> {
     const botId = jidNormalizedUser(conn.user?.lid)
     const bot = botId ? this.#index.byId.get(botId) : undefined
     assert(bot, 'Bot not found in group participants this should not be happen')
-    this.bot = new GroupSender(yabai, this, { id: bot.id, pn: yabai.transportInfo ? bot.pn : bot.id }, message)
+    this.bot = new GroupSender(yabai, this, { id: bot.id, pn: bot.pn }, message)
   }
 
   

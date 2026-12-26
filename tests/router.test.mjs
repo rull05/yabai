@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -192,7 +193,7 @@ test('differential dispatch matches full scan across names, aliases, regex, scop
 })
 
 test('Yabai.handle dispatches only candidates and honors onMessage edits', async () => {
-  const bot = new Yabai({ auth: Promise.resolve({}), baileys: () => ({}) }).useLogger(logger).usePrefix('!')
+  const bot = new Yabai({ transport: fixtureTransport() }).useLogger(logger).usePrefix('!')
   let actions = 0, clones = 0, hears = 0
   for (let i = 0; i < 100; i++) bot.register(new Command().name(`cmd${i}`).action(() => { actions++ }))
   bot.register(new Command().name('listener').hears(() => { hears++; return false }))

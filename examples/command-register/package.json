@@ -18,6 +18,8 @@
   },
   "dependencies": {
     "dotenv": "^17.4.2",
-    "yabai": "file:../.."
+    "yabai": "file:../..",
+    "@yabaijs/baileys-adapter": "file:../../packages/adapter-baileys",
+    "baileys": "7.3.0"
   }
 }

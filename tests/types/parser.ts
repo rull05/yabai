@@ -1,4 +1,4 @@
-import { Command, YabaiPlugin, Yabai, t, type InferOption, type InferInput, type AuthState } from '../../src/index.js'
+import { Command, YabaiPlugin, Yabai, t, type InferOption, type InferInput, type TransportAdapter } from '../../src/index.js'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T
@@ -30,5 +30,5 @@ export const search = new Command().name('search')
 export const plugin = new YabaiPlugin({ name: 'parser-fixture' })
     .model({ nums: t.variadic(t.int().required()).required() })
     .command('sum', seed => seed.arguments({ numbers: 'nums' }).action(({ args }) => String(args.numbers.reduce((a, b) => a + b, 0))))
-declare const auth: AuthState
-export const app = new Yabai({ auth }).use(plugin)
+declare const transport: TransportAdapter
+export const app = new Yabai({ transport }).use(plugin)

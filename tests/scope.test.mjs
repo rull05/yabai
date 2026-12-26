@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -145,14 +146,14 @@ test('pending and failed mount builders cannot be dispatched, including leaked d
 
 test('application group registers only one routable root and validates callback', async () => {
     const { run } = fixture()
-    const app = new Yabai({ auth: Promise.resolve({}), baileys: () => ({}) })
+    const app = new Yabai({ transport: fixtureTransport() })
     app.group('admin', g => g.scope('group').state('count', 0)
         .mount(c => c.name('info').action(ctx => String(++ctx.store.count))))
     assert.deepEqual([...app.commands.keys()], [])
     await app.prepare()
     assert.deepEqual([...app.commands.keys()], ['admin'])
     assert.deepEqual(await run(app.commands.get('admin').cmd, '!admin info'), ['1'])
-    const fresh = () => new Yabai({ auth: Promise.resolve({}), baileys: () => ({}) })
+    const fresh = () => new Yabai({ transport: fixtureTransport() })
     assert.throws(() => fresh().group('bad name', g => g), /single/)
     await assert.rejects(fresh().group('bad', g => g).prepare(), /at least one child/)
     await assert.rejects(fresh().group('bad', () => new Command().name('other')).prepare(), /supplied/)
@@ -161,7 +162,7 @@ test('application group registers only one routable root and validates callback'
 
 test('hot reload replaces a command group with a fresh scope snapshot', async () => {
     const { run } = fixture()
-    const app = new Yabai({ auth: Promise.resolve({}), baileys: () => ({}) })
+    const app = new Yabai({ transport: fixtureTransport() })
     const dir = await mkdtemp(join(tmpdir(), 'yabai-scope-'))
     const file = join(dir, 'group.mjs')
     const source = label => `import { Command } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}\nexport const root = new Command().name('root').as('global').decorate('label', ${JSON.stringify(label)}).mount(c => c.name('child').action(ctx => ctx.label))`

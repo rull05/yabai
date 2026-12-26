@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -17,7 +18,7 @@ const policy = (overrides = {}) => ({ limit: 1, scope: 'global', strategy: 'queu
 const fixture = mode => {
     const events = [], replies = [], errors = []
     const logger = { info() {}, warn() {}, error(data) { errors.push(data.err) }, trace() {}, debug() {}, child() { return this } }
-    const app = new Yabai({ auth: {}, baileys: () => ({ connection: null, async connect() { events.push('connect') }, async disconnect() { events.push('disconnect') } }) }).useLogger(logger).usePrefix('!').useExecutionMode(mode)
+    const app = new Yabai({ transport: fixtureTransport({ async connect() { events.push('connect') }, async disconnect() { events.push('disconnect') } }) }).useLogger(logger).usePrefix('!').useExecutionMode(mode)
     const conn = { logger, user: { id: '999@s.whatsapp.net' }, async sendMessage(jid, value) { replies.push(value.text); return { key: { remoteJid: jid, id: 'reply', fromMe: true }, message: { conversation: value.text } } } }
     let seq = 0
     const dispatch = (text, jid = '123@s.whatsapp.net', alt) => app.handle({ key: { remoteJid: jid, remoteJidAlt: alt, id: String(++seq) }, message: { conversation: text } }, conn)
@@ -207,6 +208,8 @@ test('drain honours queue deadlines while cancel removes waiting tickets and the
         f.app.scheduler({ limit: 1, queueTimeout: shutdown === 'drain' ? 30 : 60_000, shutdown })
             .register(new Command().name('hold').action(async () => { entered.resolve(); await release.promise }))
             .register(new Command().name('next').action('should not run'))
+        await f.app.run()
+        f.events.length = 0
         const active = f.dispatch('!hold')
         await entered.promise
         const queued = f.dispatch('!next')

@@ -1,3 +1,4 @@
+import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import { performance } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
 import { Command, Yabai } from '../dist/index.js'
@@ -7,7 +8,7 @@ const logger = { info() {}, warn() {}, error({ err }) { throw err }, trace() {},
 const raw = text => ({ key: { remoteJid: jid, participant: user, id: 'bench' }, message: { conversation: text } })
 function fixture(mode) {
     let fetches = 0, replies = 0
-    const app = new Yabai({ auth: {}, baileys: () => ({}) }).useLogger(logger).usePrefix('!').useContextMode(mode).compile()
+    const app = new Yabai({ transport: fixtureTransport() }).useLogger(logger).usePrefix('!').useContextMode(mode).compile()
     const conn = { logger, user: { id: '456@s.whatsapp.net', lid: bot }, async groupMetadata(id) {
         fetches++
         return { id, subject: 'Group', participants: [{ id: user, lid: user, phoneNumber: '123@s.whatsapp.net', admin: 'admin' }, { id: bot, lid: bot, phoneNumber: '456@s.whatsapp.net', admin: 'admin' }] }
@@ -23,7 +24,7 @@ async function sample(f, input, cold, count) {
     const previous = f.fetches, replies = f.replies
     const start = performance.now()
     for (let i = 0; i < count; i++) {
-        if (cold) f.app.caches.groups.del(jid)
+        if (cold) f.app.caches.groups.delete(jid)
         await f.app.handle(raw(input), f.conn)
     }
     return { us: (performance.now() - start) / count * 1000, requests: f.fetches - previous, replies: f.replies - replies }

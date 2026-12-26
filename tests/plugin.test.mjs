@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -14,14 +15,7 @@ const deferred = () => {
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const conn = { logger }
 const message = text => ({ key: { remoteJid: '12345@s.whatsapp.net', id: 'test' }, message: { conversation: text } })
-const fixture = (events = [], connect, disconnect) => new Yabai({
-    auth: Promise.resolve({}),
-    baileys: () => ({
-        connection: null,
-        async connect() { events.push('connect'); await connect?.() },
-        async disconnect() { events.push('disconnect'); await disconnect?.() },
-    }),
-}).useLogger(logger).usePrefix('!')
+const fixture = (events = [], connect, disconnect) => new Yabai({ transport: fixtureTransport({ async connect() { events.push('connect'); await connect?.() }, async disconnect() { events.push('disconnect'); await disconnect?.() } }) }).useLogger(logger).usePrefix('!')
 const dispatch = (app, text) => app.handle(message(text), conn)
 const plugin = name => new YabaiPlugin({ name })
 const code = expected => error => error instanceof PluginError && error.code === expected

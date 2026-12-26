@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Command, Yabai, YabaiPlugin, t, stop, ContextUnavailableError, GroupChat, GroupSender } from '../dist/index.js'
@@ -8,7 +9,7 @@ function fixture(mode = 'prism', execution = 'dynamic', admin = true) {
     const replies = [], errors = [], warnings = []
     let fetches = 0, failure = false
     const logger = { info() {}, warn(...args) { warnings.push(args) }, error(...args) { errors.push(args) }, trace() {}, debug() {}, child() { return this } }
-    const app = new Yabai({ auth: {}, baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) }).usePrefix('!').useLogger(logger).useContextMode(mode).useExecutionMode(execution)
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) }).usePrefix('!').useLogger(logger).useContextMode(mode).useExecutionMode(execution)
     const conn = { logger, user: { id: '456@s.whatsapp.net', lid: bot }, async groupMetadata(id) {
         fetches++
         if (failure) throw Error('metadata unavailable')
@@ -32,10 +33,10 @@ test('Prism avoids metadata and message construction for unmatched group message
 
 test('eager mode remains the default and can be restored', async () => {
     const f = fixture('eager')
-    assert.equal(new Yabai({auth:{}, baileys: () => ({})}).contextMode, 'eager')
+    assert.equal(new Yabai({ transport: fixtureTransport() }).contextMode, 'eager')
     f.app.register(new Command().name('ping').action('pong'))
     await f.dispatch('unmatched'); assert.equal(f.fetches, 1)
-    f.app.prism(); f.app.caches.groups.del(jid)
+    f.app.prism(); f.app.caches.groups.delete(jid)
     await f.dispatch('!ping'); assert.equal(f.fetches, 1)
     f.app.useContextMode('eager'); await f.dispatch('!ping'); assert.equal(f.fetches, 2)
     assert.deepEqual(f.replies, ['pong', 'pong'])
@@ -86,7 +87,7 @@ test('parent requirements, guard changes and direct handler replacement are obse
     f.app.register(root); await f.dispatch('!root leaf'); assert.equal(f.fetches, 0)
     child.handler[0] = ({ sender }) => sender.id
     await f.dispatch('!root leaf'); assert.equal(f.fetches, 1); assert.equal(f.replies.at(-1), user)
-    f.app.caches.groups.del(jid); root.guard(ctx => ctx.sender.isAdmin() || stop('denied'))
+    f.app.caches.groups.delete(jid); root.guard(ctx => ctx.sender.isAdmin() || stop('denied'))
     await f.dispatch('!root leaf'); assert.equal(f.fetches, 2); assert.equal(f.replies.at(-1), 'denied')
     const parent = new Command().requires('groupMetadata').mount(seed => seed.name('child').action('x'))
     assert.equal(parent.getSubcommands().child.getContextRequirements().reason, 'inherited')
@@ -97,7 +98,7 @@ test('one group hydration is shared across candidate clones and concurrent messa
     f.app.register(new Command().name('first').alias('both').action(ctx => { contexts.push(ctx.chat); return ctx.sender.id }))
     f.app.register(new Command().name('second').alias('both').action(ctx => { contexts.push(ctx.chat); return ctx.chat.subject }))
     await f.dispatch('!both'); assert.equal(f.fetches, 1); assert.equal(contexts.length, 2); assert.equal(contexts[0], contexts[1])
-    f.app.caches.groups.del(jid)
+    f.app.caches.groups.delete(jid)
     await Promise.all([f.dispatch('!both'), f.dispatch('!both')]); assert.equal(f.fetches, 2)
 })
 

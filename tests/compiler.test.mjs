@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Command, Yabai, YabaiPlugin, t, stop, skip, ExecutionError } from '../dist/index.js'
@@ -127,7 +128,7 @@ test('managed applications compile async plugin commands on preparation and can 
     const conn = { logger }
     let executions = 0
     const plugin = new YabaiPlugin({ name: 'compiler' }).command('ping', seed => seed.action(() => { executions++ }))
-    const app = new Yabai({ auth: Promise.resolve({}), baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) })
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) })
         .useLogger(logger).usePrefix('!').use(async () => plugin).compile()
     assert.equal(app.executionMode, 'compiled')
     await app.prepare()

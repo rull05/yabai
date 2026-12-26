@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -203,7 +204,7 @@ test('reentrant configure is rejected and a failed factory can be retried', () =
 
 test('reload installs a fresh macro expansion and retains old command on expansion failure', async () => {
     const { run } = fixture()
-    const app = new Yabai({ auth: Promise.resolve({}), baileys: () => ({}) })
+    const app = new Yabai({ transport: fixtureTransport() })
     const dir = await mkdtemp(join(tmpdir(), 'yabai-macro-'))
     const file = join(dir, 'command.mjs')
     const source = (label, config = 'label') => `import { Command } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}\nexport const command = new Command().name('test').macro({label: value => ({ decorator: { label: value } })}).configure({ ${config}: ${JSON.stringify(label)} }).action(ctx => ctx.label)`

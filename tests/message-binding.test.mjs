@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Command, Yabai, YabaiMessage } from 'yabai/core'
+import { Command, Yabai, YabaiMessage } from 'yabai'
 
 const logger = { level: 'silent', child() { return this }, trace() {}, debug() {}, info() {}, warn() {}, error() {} }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }

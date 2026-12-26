@@ -111,6 +111,7 @@ export interface TransportIngress {
  * Optional operations must throw on failure; never report unsupported work as success. */
 export interface TransportAdapter {
     readonly name: string
+    /** Authenticated account identity; available after start resolves, stable until stop. */
     readonly identity: TransportIdentity
     start(ingress: TransportIngress): Promise<void>
     stop(error?: Error): Promise<void>

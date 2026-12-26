@@ -1,3 +1,4 @@
+import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { Command, Yabai } from '../dist/index.js'
@@ -5,7 +6,7 @@ const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child
 const conn = { logger, user: { id: '999@s.whatsapp.net' } }
 function fixture(enabled, hold) {
     let calls = 0, active = 0, peak = 0
-    const app = new Yabai({ auth: {}, baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) }).useLogger(logger).usePrefix('!').compile()
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) }).useLogger(logger).usePrefix('!').compile()
     if (enabled) app.scheduler({ limit: 8, maxQueue: 128 })
     app.register(new Command().name('run').action(async () => {
         active++; peak = Math.max(peak, active); calls++
