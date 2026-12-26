@@ -41,13 +41,14 @@ import { GroupMetadataResolver } from './group-metadata-resolver.js'
 import type { Logger, YabaiCache } from '../types/index.js'
 
 import { ApplicationEngine, type ApplicationPhase } from './application.js'
-import { commandDeclaration, PluginError } from './plugin.js'
-import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationExtensionResult, CommandDeclarationResult, Decorated, MergeSingleton, MergeMacros, NamedApplicationCommand, PluginContext, PluginCompositionCheck, PluginMacros, PluginSingleton, PluginSource, Stored, Modeled } from './plugin.js'
+import { commandDeclaration, pluginDefinition, PluginError } from './plugin.js'
+import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationExtensionResult, CommandDeclarationResult, Decorated, MergeSingleton, MergeMacros, NamedApplicationCommand, PluginContext, PluginCompositionCheck, PluginMacros, PluginSingleton, PluginSource, PluginDefinition, Stored, Modeled } from './plugin.js'
 import { modelEntries } from '../command/models.js'
 import type { MacroRegistry } from '../command/macro.js'
 
 export type { YabaiCache }
 
+let anonymousPluginId = 0
 
 export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegistry = {}> extends EventEmitter {
   declare readonly '~Singleton': S
@@ -57,8 +58,18 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public config: YabaiConfig
   public logger: Logger
   public caches: YabaiCache
-  public readonly connection: RuntimeConnectionLifecycle
-  public readonly transportInfo: TransportInfo
+  #transport?: { connection: RuntimeConnectionLifecycle; info: TransportInfo }
+  #pluginName?: string
+
+  /** Only a root application owns a connection. */
+  get hasTransport(): boolean { return this.#transport !== undefined }
+  get connection(): RuntimeConnectionLifecycle { return this.requireTransport().connection }
+  get transportInfo(): TransportInfo | undefined { return this.#transport?.info }
+
+  private requireTransport() {
+    if (!this.#transport) throw new PluginError('PLUGIN_STATE', 'Transport-free Yabai is a plugin; configure a transport on the root application')
+    return this.#transport
+  }
 
   #trace?: TraceEngine
   #ingress?: IngressGate
@@ -68,26 +79,38 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
-  constructor(config: { transport: TransportAdapter }) {
+  constructor(config: { transport: TransportAdapter; name?: never } | { transport?: undefined; name?: string } = {}) {
     super()
-    if (!config?.transport || Object.keys(config).some(key => key !== 'transport')) throw new TypeError('Yabai requires an explicit transport adapter')
+    if (!config || typeof config !== 'object' || Array.isArray(config) || Object.keys(config).some(key => key !== 'transport' && key !== 'name')) throw new TypeError('Invalid Yabai configuration')
+    if (config.name !== undefined && (typeof config.name !== 'string' || !config.name.trim() || config.name !== config.name.trim())) throw new PluginError('INVALID_PLUGIN', 'Plugin name must be a nonempty trimmed string')
+    if (config.transport !== undefined && config.name !== undefined) throw new PluginError('INVALID_PLUGIN', 'Only a transport-free Yabai can have a plugin name')
     this.config = { prefix: EMPTY_STRING }
     this.logger = P({ level: 'info' })
     const groups = new Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>()
     this.caches = { groups }
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
-    const bridge = createTransportBridge(this, config.transport, jid => {
+    if (config.transport === undefined) {
+      this.#pluginName = config.name ?? `(anonymous:${++anonymousPluginId})`
+      this.#application = new ApplicationEngine()
+      return
+    }
+    this.#transport = createTransportBridge(this, config.transport, jid => {
       this.#groupMetadataResolver.invalidate(jid)
       if (jid === undefined) groups.clear()
       else groups.delete(jid)
     })
-    this.connection = bridge.connection
-    this.transportInfo = bridge.info
+  }
+
+  /** @internal Only declaration-only instances can be mounted as plugins. */
+  [pluginDefinition](): PluginDefinition {
+    if (this.#pluginName === undefined) throw new PluginError('INVALID_PLUGIN', 'Cannot use a Yabai application with a transport as a plugin')
+    return this.composition().getPluginDefinition(this.#pluginName)
   }
 
   /** Configure once before the first workflow. Use a stable, app-specific namespace. */
   useConversationStore(store: ConversationStore, namespace: string): this {
+    this.requireTransport()
     conversations(this).configureStore(store, namespace)
     return this
   }
@@ -113,6 +136,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   private assertStandalone(): void {
     if (this.#application) throw new PluginError('PLUGIN_STATE', 'Standalone registration is disabled in composed applications')
+    this.requireTransport()
     this.#standaloneUsed = true
   }
 
@@ -174,7 +198,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return Object.freeze({
       manifestVersion: MANIFEST_VERSION, frameworkVersion: FRAMEWORK_VERSION,
       application: this.#application ? 'managed' : 'standalone', executionMode: this.executionMode, contextMode: this.contextMode,
-      ...(scheduler ? { scheduler } : {}), ...(ingress ? { ingress } : {}), transport: this.transportInfo, plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
+      ...(scheduler ? { scheduler } : {}), ...(ingress ? { ingress } : {}), ...(this.transportInfo ? { transport: this.transportInfo } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
       models: Object.freeze(root?.models ?? []), macros: Object.freeze(root?.macros ?? []),
       commands: describeCommands([...this.commands].filter(([, entry]) => !this.#application || this.#application.owns(entry.cmd, true)).map(([name, entry]) => [name, entry.cmd] as const), this.config.prefix),
     })
@@ -184,18 +208,20 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   /** Replace trace subscriptions atomically; existing traces keep their configuration. */
   trace(configure: (subscriptions: TraceSubscriptions) => unknown, options?: TraceOptions): this {
+    this.requireTransport()
     this.#trace = new TraceEngine(configure, options)
     return this
   }
-  disableTrace(): this { this.#trace = undefined; return this }
+  disableTrace(): this { this.requireTransport(); this.#trace = undefined; return this }
   getTraceStats(): TraceStats | undefined { return this.#trace?.stats }
 
   /** Apply a bounded application-wide pool to all matched commands. */
-  scheduler(options: SchedulerOptions = {}): this { ensureScheduler(this).configure(options); return this }
+  scheduler(options: SchedulerOptions = {}): this { this.requireTransport(); ensureScheduler(this).configure(options); return this }
   getSchedulerStats(): SchedulerStats | undefined { return getScheduler(this)?.stats }
 
   /** Bound ordinary message dispatch before routing and metadata hydration. */
   ingress(options: IngressOptions = {}): this {
+    this.requireTransport()
     if (this.#schedulerStopping || getScheduler(this)?.accepting === false) throw new Error('Cannot configure ingress while the app is stopped')
     if (this.#ingress) this.#ingress.configure(options)
     else this.#ingress = new IngressGate(options)
@@ -209,6 +235,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   get contextMode(): ContextMode { return this.#contextMode }
 
   useContextMode(mode: ContextMode): this {
+    this.requireTransport()
     if (mode !== 'eager' && mode !== 'prism') throw new TypeError('Invalid context mode')
     this.#contextMode = mode
     return this
@@ -221,6 +248,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   /** Select the reference interpreter or closure compiler. Changes affect subsequent dispatches. */
   useExecutionMode(mode: ExecutionMode): this {
+    this.requireTransport()
     if (mode !== 'dynamic' && mode !== 'compiled') throw new TypeError('Invalid execution mode')
     this.#executionMode = mode
     if (mode === 'compiled') this.warmExecutionPlans(this.#registry)
@@ -273,11 +301,13 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   usePrefix(prefix: MaybeArray<string>): this {
+    this.requireTransport()
     this.config.prefix = prefix
     return this
   }
 
   withOptions(options: Partial<YabaiConfig>): this {
+    this.requireTransport()
     this.config = mergeDeep(this.config, options)
     return this
   }
@@ -287,6 +317,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   private async runInternal(cb?: TransportConnectedCallback): Promise<void> {
+    this.requireTransport()
     if (this.#schedulerStopping) throw new Error('Scheduler is stopping')
     this.#ingress?.assertExternal()
     const scheduler = getScheduler(this)
@@ -305,6 +336,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   }
 
   private async stopInternal(err?: Error): Promise<void> {
+    this.requireTransport()
     this.#application?.assertExternal()
     this.#ingress?.assertExternal()
     const scheduler = ensureScheduler(this)
@@ -331,6 +363,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     event: K,
     listener: (payload: YabaiEventMap[K]) => void,
   ): this {
+    this.requireTransport()
     return super.on(event, listener) as this
   }
 
@@ -349,25 +382,30 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     eventName: K,
     listener: (payload: YabaiEventMap[K]) => void,
   ): this {
+    this.requireTransport()
     return super.once(eventName, listener) as this
   }
 
   onMessage(callback: (message: AnyYabaiMessage) => void): this {
+    this.requireTransport()
     this.on('message', callback)
     return this
   }
 
   onStart(callback: (conn: RuntimeConnection) => void): this {
+    this.requireTransport()
     this.on('start', callback)
     return this
   }
 
   onStop(callback: () => void): this {
+    this.requireTransport()
     this.on('stop', callback)
     return this
   }
 
   async handle(message: MessageEnvelope, conn: RuntimeConnection): Promise<this> {
+    this.requireTransport()
     if (this.#trace) return this.#trace.root('message', () => this.handleInternal(message, conn))
     if (hasActiveTrace()) return withoutTrace(() => this.handleInternal(message, conn))
     if (this.#application) return this.#application.dispatch(() => this.dispatchMessage(message, conn), this)

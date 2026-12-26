@@ -35,7 +35,14 @@ export type Decorated<S extends SingletonBase, K extends string, V> = Omit<S, 'd
 export type Modeled<S extends SingletonBase, D extends ModelRegistry> = Omit<S, 'models'> & { models: S['models'] & D }
 export type Stored<S extends SingletonBase, K extends string, V> = Omit<S, 'store'> & { store: S['store'] & Record<K, V> }
 export type PluginContext<S extends SingletonBase> = Readonly<S['decorator']> & { readonly store: S['store'] }
-export type AnyPlugin = YabaiPlugin<any, any>
+/** Internal protocol shared by immutable plugins and transport-free Yabai builders. */
+export const pluginDefinition = Symbol('yabai.pluginDefinition')
+export interface PluginDeclaration<S extends SingletonBase, M extends MacroRegistry> {
+    readonly '~Singleton': S
+    readonly '~Macros': M
+    [pluginDefinition](): PluginDefinition
+}
+export type AnyPlugin = PluginDeclaration<any, any>
 export type PluginModule<P extends AnyPlugin> = { default: P }
 export type PluginSource<P extends AnyPlugin = AnyPlugin> = P | PluginModule<P> |
     PromiseLike<P | PluginModule<P>> | (() => MaybePromise<P | PluginModule<P>>)
@@ -103,6 +110,8 @@ export class YabaiPlugin<S extends SingletonBase = EmptySingleton, M extends Mac
     get name(): string { return this.#definition.name }
     /** @internal Immutable snapshot consumed by the application graph. */
     getDefinition(): PluginDefinition { return this.#definition }
+    /** @internal */
+    [pluginDefinition](): PluginDefinition { return this.#definition }
 
     private copy<T extends SingletonBase, R extends MacroRegistry>(changes: Partial<PluginDefinition>): YabaiPlugin<T, R> {
         const next = new YabaiPlugin<T, R>({ name: this.name })
@@ -163,8 +172,10 @@ export async function resolvePlugins(sources: readonly PluginSource[], edges?: M
         if (!task) {
             task = Promise.resolve().then(async () => {
                 const value = await (typeof source === 'function' ? source() : source)
-                const plugin = value instanceof YabaiPlugin ? value : value?.default
-                if (!(plugin instanceof YabaiPlugin)) throw new PluginError('INVALID_PLUGIN', 'Expected a YabaiPlugin or a module with a default plugin export')
+                const isPlugin = (candidate: unknown): candidate is AnyPlugin =>
+                    !!candidate && typeof (candidate as AnyPlugin)[pluginDefinition] === 'function'
+                const plugin = isPlugin(value) ? value : (value as PluginModule<AnyPlugin> | undefined)?.default
+                if (!isPlugin(plugin)) throw new PluginError('INVALID_PLUGIN', 'Expected a transport-free Yabai, YabaiPlugin, or a module with a default plugin export')
                 return plugin
             })
             resolved.set(source, task)
@@ -175,15 +186,17 @@ export async function resolvePlugins(sources: readonly PluginSource[], edges?: M
     type Frame = { plugin: AnyPlugin; definition: PluginDefinition; next: number }
     const stack: Frame[] = []
     const enter = (plugin: AnyPlugin) => {
-        const other = names.get(plugin.name)
-        if (other && other !== plugin) throw new PluginError('PLUGIN_CONFLICT', `Different plugin declarations share name: ${plugin.name}`)
-        if (active.has(plugin)) throw new PluginError('PLUGIN_CYCLE', `Plugin dependency cycle: ${[...stack.map(frame => frame.plugin.name), plugin.name].join(' -> ')}`)
+        const definition = plugin[pluginDefinition]()
+        const { name } = definition
+        const other = names.get(name)
+        if (other && other !== plugin) throw new PluginError('PLUGIN_CONFLICT', `Different plugin declarations share name: ${name}`)
+        if (active.has(plugin)) throw new PluginError('PLUGIN_CYCLE', `Plugin dependency cycle: ${[...stack.map(frame => frame.definition.name), name].join(' -> ')}`)
         if (done.has(plugin)) return
         if (names.size >= 10_000 && !other) throw new PluginError('INVALID_PLUGIN', 'Plugin graph exceeds 10000 distinct plugins')
-        names.set(plugin.name, plugin)
+        names.set(name, plugin)
         active.add(plugin)
-        edges?.set(plugin.name, [])
-        stack.push({ plugin, definition: plugin.getDefinition(), next: 0 })
+        edges?.set(name, [])
+        stack.push({ plugin, definition, next: 0 })
     }
     for (const source of sources) {
         enter(await load(source))
@@ -191,7 +204,7 @@ export async function resolvePlugins(sources: readonly PluginSource[], edges?: M
             const frame = stack[stack.length - 1]!
             if (frame.next < frame.definition.dependencies.length) {
                 const dependency = await load(frame.definition.dependencies[frame.next++]!)
-                edges?.get(frame.plugin.name)?.push(dependency.name)
+                edges?.get(frame.definition.name)?.push(dependency[pluginDefinition]().name)
                 enter(dependency)
             } else {
                 stack.pop()

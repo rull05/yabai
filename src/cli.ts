@@ -37,7 +37,7 @@ async function loadApp(filename: string): Promise<Yabai<any, any>> {
     const source = module.createInspectionApp ?? module.default ?? module.app
     const app = await (typeof source === 'function' ? source() : source)
     if (!(app instanceof Yabai)) throw new TypeError('App module must export a Yabai instance or a factory (createInspectionApp preferred)')
-    if (app.applicationPhase === 'running' || app.applicationPhase === 'starting' || app.applicationPhase === 'stopping' || app.connection.connection) throw new Error('Inspection requires an application that is not connected or starting')
+    if (app.applicationPhase === 'running' || app.applicationPhase === 'starting' || app.applicationPhase === 'stopping' || (app.hasTransport && app.connection.connection)) throw new Error('Inspection requires an application that is not connected or starting')
     return app
 }
 type Inspection = { manifest: ApplicationManifest; meanMs?: number }

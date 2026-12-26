@@ -22,7 +22,7 @@ const mutation: TransportMutation = { chatId: '1@lid', messageId: 'm', fromMe: t
 // @ts-expect-error A pin requires a supported expiry.
 const invalidPin: TransportMutation = { chatId: '1@lid', messageId: 'm', fromMe: true, kind: 'pin' }
 void [media, mutation, invalidPin]
-// @ts-expect-error explicit adapter required
-new Yabai({})
+new Yabai({}).command('ping', c => c.action('pong'))
+new Yabai().command('ping', c => c.action('pong'))
 // @ts-expect-error old native credentials are not a valid initializer
 new Yabai({ auth: {} })

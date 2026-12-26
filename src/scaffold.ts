@@ -9,7 +9,7 @@ const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const tsconfig = (declaration = false) => json({ compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', rootDir: 'src', outDir: 'dist', strict: true, skipLibCheck: true, declaration }, include: ['src/**/*.ts'] })
 const ignore = 'node_modules/\ndist/\nauth_info/\nstorage/\n.env\n.env.*\n!.env.example\n*.db\n*.db-*\n*.sqlite\n*.sqlite-*\n'
 const boot = `import { createInspectionApp } from './app.js'\n\n// Replace the inspection transport with a WhatsApp adapter before connecting.\nconst app = createInspectionApp()\nconsole.log(await app.getManifest())\nconsole.log('Choose a WhatsApp transport adapter in src/index.ts before connecting.')\n`
-const ping = `import { YabaiPlugin } from 'yabai'\n\nexport const ping: YabaiPlugin = new YabaiPlugin({ name: 'ping' })\n    .command('ping', seed => seed.description('Check availability').action('pong'))\n`
+const ping = `import { Yabai } from 'yabai'\n\nexport const ping = new Yabai({ name: 'ping' })\n    .command('ping', seed => seed.description('Check availability').action('pong'))\n`
 function appSource(imports: string, chain: string): string {
     return `import { Yabai, type TransportAdapter } from 'yabai'\n${imports}\nexport function createApp(transport: TransportAdapter) {\n    return new Yabai({ transport }).usePrefix('!')${chain}\n        .compile().prism()\n}\n\n// Inspection never opens a connection or creates credentials.\nexport function createInspectionApp() {\n    return createApp({ name: 'inspection', identity: { id: '1@lid' },\n        async start() { throw new Error('Choose a WhatsApp adapter before starting') },\n        async stop() {},\n        async sendText() { throw new Error('Inspection cannot send messages') }\n    })\n}\n`
 
@@ -37,7 +37,7 @@ export async function scaffoldProject(directory: string, options: ScaffoldOption
         putBot('', name, "import { ping } from './plugins/ping.js'\n", '\n        .use(ping)')
     } else if (template === 'modular') {
         files.set('src/modules/health/index.ts', ping)
-        files.set('src/plugins/config.ts', `import { YabaiPlugin } from 'yabai'\nexport const config = new YabaiPlugin({ name: 'config' }).decorate('appName', ${JSON.stringify(name)})\n`)
+        files.set('src/plugins/config.ts', `import { Yabai } from 'yabai'\nexport const config = new Yabai({ name: 'config' }).decorate('appName', ${JSON.stringify(name)})\n`)
         putBot('', name, "import { config } from './plugins/config.js'\nimport { ping } from './modules/health/index.js'\n", '\n        .use(config).use(ping)')
     } else {
         const shared = `@${name}/shared`, bot = `@${name}/bot`

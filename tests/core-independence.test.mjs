@@ -19,9 +19,13 @@ test('portable connection uses the Yabai lifecycle surface without legacy aliase
     assert.equal(app.connection.connection, null)
 })
 
-test('requires an explicit adapter and rejects native constructor options', () => {
-    for (const value of [undefined, {}, { auth: {} }, { transport: {} }]) {
+test('allows transport-free plugins and rejects native constructor options', async () => {
+    for (const value of [null, [], { auth: {} }, { transport: {} }, { transport: null }]) {
         assert.throws(() => new Yabai(value), TypeError)
+    }
+    for (const plugin of [new Yabai(), new Yabai({})]) {
+        assert.equal(plugin.hasTransport, false)
+        await assert.rejects(plugin.run(), /configure a transport/)
     }
     const transport = { name:'test', identity:{id:'9@lid'}, async start(){}, async stop(){}, async sendText(){return{id:'out'}} }
     assert.throws(() => new Yabai({ transport, auth: {} }), TypeError)

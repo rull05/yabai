@@ -1,4 +1,52 @@
-# Application composition and plugins (v1.8.0)
+# Application composition and plugins
+
+## Transport-free Yabai plugins (v2.0.0-alpha.2)
+
+A plugin is a normal `Yabai` declaration without a transport. Only the root application
+connects, owns runtime configuration, and dispatches messages.
+
+```ts
+import { Yabai, type TransportAdapter } from 'yabai'
+
+const ping = new Yabai()
+    .decorate('greeting', 'Pong!')
+    .command('ping', c => c.action(({ greeting }) => greeting))
+
+export function createApp(transport: TransportAdapter, config: { OWNER_JID: string }) {
+    return new Yabai({ transport })
+        .withOptions({ prefix: '!' })
+        .extend(seed => seed.guard(({ sender }) => sender.pn === config.OWNER_JID))
+        .use(ping)
+        .command('hello', c => c.action(({ greeting }) => greeting))
+        .compile().prism()
+}
+```
+
+`new Yabai({ name: 'ping' })` gives a plugin a stable diagnostic name; otherwise
+Yabai generates a unique process-local name. Plugins support `use`, `extend`,
+`decorate`, `state`, `model`, `command`, `group`, `onApplicationStart` and
+`onApplicationStop`. Direct instances, default module exports, promises and lazy
+loaders share the same dependency graph as `YabaiPlugin`. The same instance is
+deduplicated per root; cycles, conflicting names and incompatible declarations
+are rejected. A connected or unconnected transport-owning application cannot
+be mounted as a plugin.
+
+The root owns the prefix, scheduler, ingress, transport events, conversation store,
+Prism and compiled execution settings. Call `run()` and `stop()` only on the root.
+Root policies apply to plugin commands, and plugin decorators/state/models/macros
+flow into the root through `.use()`. `prepare()` / `getManifest()` can inspect a
+transport-free declaration without connecting; a plugin manifest has no transport.
+
+Unlike the immutable `YabaiPlugin` builder below, `Yabai` is a mutable fluent
+builder. Finish building plugins before composing them: declarations are sealed
+when first resolved by a root (or prepared directly), and the same sealed plugin
+can be reused across multiple roots. Each root builds its own command tree and
+state container. Objects supplied directly to `decorate` or `state` retain their
+reference semantics; use an extension to create fresh objects for each root.
+
+The remaining examples use the existing immutable `YabaiPlugin` API, which is
+still supported by the same composition engine.
+
 
 Yabai is now a typed application composition container as well as a standalone command framework. A composed application has one non-routable global declaration root. Each top-level command is mounted under it, then indexed independently. Existing command context, schemas, guards, rate policies, macros and lifecycle execution are reused.
 
@@ -7,8 +55,9 @@ Yabai is now a typed application composition container as well as a standalone c
 ```ts
 import { Yabai, YabaiPlugin, t } from 'yabai'
 import { useMultiFileAuthState } from 'baileys'
+import { createTransport } from '@yabaijs/baileys-adapter'
 
-const auth = await useMultiFileAuthState('auth_info')
+const transport = createTransport({ auth: await useMultiFileAuthState('auth_info') })
 const database = new YabaiPlugin({ name: 'database' })
     .extend(seed => seed.decorate('db', { find: (id: string) => ({ id, name: 'Ada' }) }))
     .state('queries', 0)
@@ -23,7 +72,7 @@ const profiles = new YabaiPlugin({ name: 'profiles' })
         return user.name
     }))
 
-export const app = new Yabai({ auth })
+export const app = new Yabai({ transport })
     .use(profiles)
     .usePrefix('!')
     .state('requests', 0)
