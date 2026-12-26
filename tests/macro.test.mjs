@@ -13,7 +13,7 @@ function fixture() {
         const replies = []
         const msg = {
             text, kind: 'group', key: { id: 'message' }, mentions: [],
-            sender: { id: 'alice', isAdmin: () => admin }, chat: { id: 'room' },
+            sender: { lid: 'alice', isAdmin: () => admin }, chat: { id: 'room' },
             async reply(value) { replies.push(value.text) },
             clone(overrides = {}) { return { ...this, ...overrides } },
         }

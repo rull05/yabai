@@ -109,8 +109,8 @@ test('URL schemas reject unsafe schemes and credentials by default and use stabl
 })
 
 test('user lookup validates explicit mentions, phone aliases, and opt-in context fallback', () => {
-  const sender = { id: '123:4@lid', pn: '456@s.whatsapp.net' }
-  const quoted = { id: '789@s.whatsapp.net' }
+  const sender = { lid: '123:4@lid', jid: '456@s.whatsapp.net', pn: '456' }
+  const quoted = { jid: '789@s.whatsapp.net', pn: '789' }
   const context = { mentions: [sender], quoted: { sender: quoted } }
   const schema = t.user()
   assert.equal(schema.parse('@123', { context }), sender)

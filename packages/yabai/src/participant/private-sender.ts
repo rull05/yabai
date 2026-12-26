@@ -1,20 +1,22 @@
 import type { MessageEnvelope } from '../transport/types.js'
-import { jidDecode } from '../transport/protocol.js'
+import { senderIdentity } from './identity.js'
 
 import { IdEntry, YabaiSender } from '../types/index.js'
 import type { GroupSender } from './group-sender.js'
 
 export class PrivateSender implements YabaiSender<'private'> {
   id: string
+  jid?: string
+  lid?: string
   pn?: string
   pushName?: string
   user: string
 
   constructor({ id, pn }: IdEntry, message: MessageEnvelope) {
-    this.id = id
-    this.pn = pn
-    const jid = jidDecode(pn || id)
-    this.user = jid?.user!
+    const identity = senderIdentity(id, pn)
+    this.id = identity.id
+    Object.assign(this, identity)
+    this.user = this.pn ?? this.lid?.split('@')[0] ?? ''
     this.pushName = message.pushName ?? this.user
   }
 

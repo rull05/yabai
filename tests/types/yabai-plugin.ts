@@ -9,7 +9,7 @@ export const nested = new Yabai().use(() => Promise.resolve({ default: ping }))
 export const mixed = new YabaiPlugin({ name: 'mixed' }).use(nested)
 export const app = new Yabai({ transport })
     .withOptions({ prefix: '!' })
-    .extend(seed => seed.guard(({ sender }) => sender.pn === '628123@s.whatsapp.net'))
+    .extend(seed => seed.guard(({ sender }) => sender.jid === '628123@s.whatsapp.net'))
     .use(mixed)
     .command('root', c => c.arguments({ number: 'input' }).configure({ tagged: 'tag' }).action(({ label, store, args, tag }) => {
         const text: string = label

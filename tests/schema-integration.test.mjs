@@ -64,7 +64,7 @@ test('flag parser rejects missing non-boolean values and handles negative decima
 })
 
 test('user command arguments and options share context but not implicit fallback', async () => {
-  const sender = { id: '123@lid' }
+  const sender = { lid: '123@lid' }
   let calls = 0
   const cmd = new Command().name('run').options({ target: t.user().required() })
     .arguments({ recipient: t.user().fromContext().required() })

@@ -61,7 +61,7 @@ export function ensureScheduler(app: object): Scheduler {
 function overlaps(a: Key[], b: Key[]): boolean { return a.some(x => b.some(y => x.policy === y.policy && x.identity === y.identity)) }
 function keysFor(policies: readonly ConcurrencyPolicy[], ctx: AnyYabaiContext): Key[] {
     return [...new Set(policies)].map(policy => {
-        const identity = policy.scope === 'global' ? '*' : policy.scope === 'sender' ? ctx.sender?.pn || ctx.sender?.id : ctx.chat?.id
+        const identity = policy.scope === 'global' ? '*' : policy.scope === 'sender' ? ctx.sender?.jid || ctx.sender?.lid : ctx.chat?.id
         if (typeof identity !== 'string' || !identity) throw new ExecutionError('POLICY_IDENTITY', `Missing ${policy.scope} identity`)
         return { policy, identity }
     })

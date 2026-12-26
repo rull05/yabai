@@ -32,7 +32,7 @@ export function createRatePolicy(options: RateLimitOptions): RatePolicy {
 
 function identity(policy: RatePolicy, context: AnyYabaiContext): string {
     if (policy.scope === 'global') return '*'
-    const id = policy.scope === 'sender' ? context.sender?.pn || context.sender?.id : context.chat?.id
+    const id = policy.scope === 'sender' ? context.sender?.jid || context.sender?.lid : context.chat?.id
     if (typeof id !== 'string' || !id) throw new ExecutionError('POLICY_IDENTITY', `Missing ${policy.scope} identity`)
     return id
 }

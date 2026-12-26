@@ -8,7 +8,7 @@ const fixture = ({ allowLoggedErrors = false } = {}) => {
     const conn = { logger: { warn() {}, error(details) { errors.push(details.err); if (!allowLoggedErrors) throw details.err } } }
     const message = (text, { id = 'alice', chat = 'room', admin = false, kind = 'group', pn } = {}) => ({
         text, kind, mentions: [], replies: [], key: { id: 'message' },
-        sender: { id, pn, isAdmin: () => admin }, chat: { id: chat },
+        sender: { lid: id, jid: pn, isAdmin: () => admin }, chat: { id: chat },
         async reply(value) { this.replies.push(value) },
         clone(overrides = {}) { return { ...this, ...overrides } },
     })

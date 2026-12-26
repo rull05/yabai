@@ -4,7 +4,7 @@ import { Command, t } from 'yabai'
 
 const bot = {}, conn = { logger: { warn() {}, error({ err }) { throw err } } }
 const message = () => ({
-    text: '!run', kind: 'private', sender: { id: 'test' }, chat: { id: 'chat' }, mentions: [],
+    text: '!run', kind: 'private', sender: { lid: 'test' }, chat: { id: 'chat' }, mentions: [],
     key: { id: 'benchmark' }, clone(overrides = {}) { return { ...this, ...overrides } },
 })
 let expansions = 0

@@ -19,7 +19,7 @@ for (const [name, fn, async] of parseWork) {
     }
     console.log(JSON.stringify({ workload:name, medianMs:+median(samples).toFixed(6) }))
 }
-const message = () => ({ text: '!run --payload='+json, kind:'private', sender:{id:'test'}, chat:{id:'chat'}, mentions:[], key:{id:'bench'}, clone(overrides={}){return {...this,...overrides}} })
+const message = () => ({ text: '!run --payload='+json, kind:'private', sender:{lid:'test'}, chat:{id:'chat'}, mentions:[], key:{id:'bench'}, clone(overrides={}){return {...this,...overrides}} })
 const conn = {logger:{warn(){},error({err}){throw err}}}
 let calls=0
 const action=ctx=>{assert.equal(ctx.options.payload.items[0].id,1);calls++}

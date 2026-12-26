@@ -9,7 +9,7 @@ const fixture = mode => {
     const logger = { warn(value, msg) { logs.push(['warn', msg]) }, error({ err }, msg) { logs.push(['error', msg, err.message]) } }
     const conn = { logger }
     const run = async (command, text, admin = true) => {
-        const message = { kind: 'group', text, key: { id: 'test' }, mentions: [], sender: { id: 'sender', isAdmin: () => admin }, chat: { id: 'chat' },
+        const message = { kind: 'group', text, key: { id: 'test' }, mentions: [], sender: { lid: 'sender', isAdmin: () => admin }, chat: { id: 'chat' },
             async reply(value) { replies.push(value.text) }, clone(overrides = {}) { return { ...this, ...overrides } } }
         try { await command.handle(bot, message, conn, '!') }
         catch (error) { events.push(['throw', error.message]) }

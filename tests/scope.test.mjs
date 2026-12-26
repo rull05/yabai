@@ -11,7 +11,7 @@ function fixture() {
     const conn = { logger: { warn() {}, error(details) { errors.push(details.err) } } }
     const message = (text, admin = true) => ({
         text, kind: 'group', key: { id: 'message' }, mentions: [], replies: [],
-        sender: { id: 'alice', isAdmin: () => admin }, chat: { id: 'room' },
+        sender: { lid: 'alice', isAdmin: () => admin }, chat: { id: 'room' },
         async reply(value) { this.replies.push(value.text) },
         clone(overrides = {}) { return { ...this, ...overrides } },
     })

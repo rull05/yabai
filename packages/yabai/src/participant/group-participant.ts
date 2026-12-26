@@ -1,4 +1,5 @@
 import type { GroupParticipantData } from '../transport/types.js'
+import { senderIdentity } from './identity.js'
 
 import type { Yabai } from '../yabai/yabai.js'
 import {
@@ -11,6 +12,8 @@ export class GroupParticipant<R extends YabaiGroupParticipantRole>
   implements YabaiGroupParticipant<R>
 {
   id: string
+  jid?: string
+  lid?: string
   pn?: string
   role: R
 
@@ -21,15 +24,13 @@ export class GroupParticipant<R extends YabaiGroupParticipantRole>
       return p instanceof GroupParticipant
     }
 
-    if (isYabaiGroupParticipant(participant)) {
-      this.id = participant.id
-      this.pn = participant.pn
-      this.role = participant.role as R
-    } else {
-      this.id = participant.lid || participant.id
-      this.pn = participant.phoneNumber ?? undefined
-      this.role = (participant.admin ?? 'member') as R
-    }
+    const isHydrated = isYabaiGroupParticipant(participant)
+    const identity = isHydrated
+      ? senderIdentity(participant.id, participant.jid, participant.lid)
+      : senderIdentity(participant.id, participant.lid, participant.phoneNumber)
+    this.id = identity.id
+    Object.assign(this, identity)
+    this.role = (isHydrated ? participant.role : participant.admin ?? 'member') as R
     this._yabai = yabai
   }
 
