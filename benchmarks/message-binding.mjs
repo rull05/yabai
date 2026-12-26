@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks'
-import { Yabai, YabaiMessage } from 'yabai/core'
+import { Yabai, YabaiMessage } from 'yabai'
 const logger = { child() { return this }, trace() {}, debug() {}, info() {}, warn() {}, error() {} }
 const app = new Yabai({ transport: { name: 'benchmark', identity: { id: '9@lid' }, async start() {}, async stop() {}, async sendText() { return { id: 'out' } } } })
 const conn = { logger, user: { id: '9@lid' } }

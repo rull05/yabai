@@ -1,11 +1,10 @@
+import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import { performance } from 'node:perf_hooks'
 import { Command, Yabai, YabaiPlugin } from '../dist/index.js'
 
 const logger = { info() {}, warn() {}, error() {}, trace() {}, debug() {}, child() { return this } }
 const conn = { logger }
-const fixture = () => new Yabai({ auth: Promise.resolve({}), baileys: () => ({
-    connection: null, async connect() {}, async disconnect() {},
-}) }).useLogger(logger).usePrefix('!')
+const fixture = () => new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) }).useLogger(logger).usePrefix('!')
 const median = samples => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]
 const fixed = n => Number(n.toFixed(4))
 console.log(`Node ${process.version}; synthetic plugin graph and private-message dispatch; no network, database, or reply delivery.`)

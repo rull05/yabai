@@ -36,8 +36,8 @@ try {
     await writeFile(join(consumer, 'smoke.mjs'), `
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { MemoryAdapter } from '@yabai-js/adapter-memory'
-import { Command, Yabai } from 'yabai/core'
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
+import { Command, Yabai } from 'yabai'
 const require = createRequire(import.meta.url)
 for (const dependency of ['baileys', 'fluent-ffmpeg']) {
     assert.throws(() => require.resolve(dependency), { code: 'MODULE_NOT_FOUND' })
@@ -52,15 +52,15 @@ try {
 `)
     run(process.execPath, ['smoke.mjs'], consumer)
     await writeFile(join(consumer, 'smoke.ts'), `
-import { MemoryAdapter } from '@yabai-js/adapter-memory'
-import { Yabai, type TransportAdapter } from 'yabai/core'
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
+import { Yabai, type TransportAdapter } from 'yabai'
 const adapter: TransportAdapter = new MemoryAdapter({ identity: { id: '9@lid' } })
 export const app = new Yabai({ transport: adapter })
 `)
     run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'smoke.ts'], consumer)
     console.log('Packed memory adapter and core ran and emitted consumer types without Baileys or fluent-ffmpeg')
-    const lockfile = JSON.parse(await readFile(join(workspace, 'package-lock.json'), 'utf8'))
-    const baileys = lockfile.packages['node_modules/baileys'].version
+    const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/adapter-baileys/package.json'), 'utf8'))
+    const baileys = adapterManifest.peerDependencies.baileys
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund',
         'file:' + native.filename, 'baileys@' + baileys], consumer)
     await writeFile(join(consumer, 'native.mjs'), `
@@ -70,14 +70,16 @@ import { registerHooks } from 'node:module'
 import { setImmediate as tick } from 'node:timers/promises'
 
 registerHooks({ resolve(specifier, context, nextResolve) {
-    if (specifier === 'yabai' || (specifier.startsWith('yabai/') &&
-        specifier !== 'yabai/core' && specifier !== 'yabai/transport')) {
-        throw new Error('Unexpected dependency on the legacy Yabai entry or internals')
+    if (specifier.startsWith('yabai/') && specifier !== 'yabai/transport') {
+        throw new Error('Unexpected Yabai subpath: ' + specifier)
     }
     return nextResolve(specifier, context)
 } })
-const { createBaileysTransport } = await import('@yabai-js/adapter-baileys')
-const { Command, Yabai } = await import('yabai/core')
+const nativeAdapter = await import('@yabaijs/baileys-adapter')
+const { createTransport } = nativeAdapter
+assert.equal(typeof createTransport, 'function')
+assert.equal('createBaileysTransport' in nativeAdapter, false)
+const { Command, Yabai } = await import('yabai')
 let sent
 const socket = {
     ev: new EventEmitter(),
@@ -89,8 +91,7 @@ const socket = {
         return { key: { remoteJid: chatId, fromMe: true, id: 'out' }, message: { conversation: content.text } }
     },
 }
-const adapter = createBaileysTransport({
-    identity: { id: '9@s.whatsapp.net' },
+const adapter = createTransport({
     auth: { state: { creds: {}, keys: {} }, async saveCreds() {} },
     startupTimeout: 1000,
 }, config => Object.assign(socket, { logger: config.logger }))
@@ -108,10 +109,12 @@ try {
 `)
     run(process.execPath, ['native.mjs'], consumer)
     await writeFile(join(consumer, 'native.ts'), `
-import { createBaileysTransport, type BaileysTransportOptions } from '@yabai-js/adapter-baileys'
-import { Yabai, type TransportAdapter } from 'yabai/core'
-declare const options: BaileysTransportOptions
-const adapter: TransportAdapter = createBaileysTransport(options)
+import { createTransport, type TransportOptions } from '@yabaijs/baileys-adapter'
+import { Yabai, type TransportAdapter } from 'yabai'
+declare const options: TransportOptions
+const adapter: TransportAdapter = createTransport({ auth: options.auth })
+// @ts-expect-error account identity is discovered, not configured
+createTransport({ auth: options.auth, identity: { id: '9@lid' } })
 export const app = new Yabai({ transport: adapter })
 `)
     // Baileys RC and its Rust bridge currently ship declaration errors. Keep

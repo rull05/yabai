@@ -1,4 +1,4 @@
-import { Command, Yabai, YabaiPlugin, t, type InferInput, type InferOption, type StandardSchema, type AuthState, type StructuredOption } from '../../src/index.js'
+import { Command, Yabai, YabaiPlugin, t, type InferInput, type InferOption, type StandardSchema, type TransportAdapter, type StructuredOption } from '../../src/index.js'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 type Assert<T extends true> = T
@@ -47,8 +47,8 @@ new Command().model({ private: t.string() }).mount(child => child.name('child')
     .options({ x: 'private' }).action('ok'))
 export const models = new YabaiPlugin({ name: 'models' }).model({ limit: t.int().default(10), payload: t.json(payload) })
 export const feature = new YabaiPlugin({ name: 'feature' }).use(models).command('search', seed => seed.options({ limit: 'limit' }).action(({ options }) => { const n: number = options.limit; return n }))
-declare const auth: AuthState
-export const app = new Yabai({ auth }).use(models).use(feature).model({ mode: t.literal('a','b').required() }).command('run', seed => seed.options({ mode: 'mode', payload: 'payload' }).action(({ options }) => { const mode: 'a'|'b' = options.mode; return options.payload.name }))
+declare const transport: TransportAdapter
+export const app = new Yabai({ transport }).use(models).use(feature).model({ mode: t.literal('a','b').required() }).command('run', seed => seed.options({ mode: 'mode', payload: 'payload' }).action(({ options }) => { const mode: 'a'|'b' = options.mode; return options.payload.name }))
 // @ts-expect-error incompatible model in plugin composition
 app.use(new YabaiPlugin({ name: 'bad' }).model({ mode: t.int() }))
 const macro = new Command().model({ limit: t.int().default(7) }).macro({ quota: () => ({ options: { limit: 'limit' } }) })

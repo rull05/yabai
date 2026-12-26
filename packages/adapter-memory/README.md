@@ -1,10 +1,10 @@
-# @yabai-js/adapter-memory
+# @yabaijs/memory-adapter
 
 A deterministic, in-process WhatsApp transport for testing Yabai applications. It does not connect to WhatsApp or emulate Baileys. This package is currently available as a local tarball, not a published npm release.
 
 ```ts
-import { MemoryAdapter } from '@yabai-js/adapter-memory'
-import { Yabai } from 'yabai/core'
+import { MemoryAdapter } from '@yabaijs/memory-adapter'
+import { Yabai } from 'yabai'
 
 const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
 const app = new Yabai({ transport: adapter }).usePrefix('!')

@@ -1,9 +1,10 @@
+import { fixtureTransport } from '../tests/helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { Command, Yabai } from '../dist/index.js'
 
 const logger = { info() {}, warn() {}, error: console.error, trace() {}, debug() {}, child() { return this } }
-const app = new Yabai({ auth: {} }).useLogger(logger).usePrefix('!').useContextMode('prism')
+const app = new Yabai({ transport: fixtureTransport() }).useLogger(logger).usePrefix('!').useContextMode('prism')
 const conn = { logger, user: { id: '999@s.whatsapp.net' } }
 const capacity = 1024
 let attempted = 0, overflow = 0, completed = 0

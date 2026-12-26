@@ -1,4 +1,4 @@
-import { Yabai, type TransportAdapter, type TransportIngress, t } from '../../src/core.js'
+import { Yabai, type TransportAdapter, type TransportIngress, t } from '../../src/index.js'
 const adapter: TransportAdapter = {
     name: 'typed', identity: { id: '9@lid' },
     async start(ingress: TransportIngress) {
@@ -22,3 +22,7 @@ const mutation: TransportMutation = { chatId: '1@lid', messageId: 'm', fromMe: t
 // @ts-expect-error A pin requires a supported expiry.
 const invalidPin: TransportMutation = { chatId: '1@lid', messageId: 'm', fromMe: true, kind: 'pin' }
 void [media, mutation, invalidPin]
+// @ts-expect-error explicit adapter required
+new Yabai({})
+// @ts-expect-error old native credentials are not a valid initializer
+new Yabai({ auth: {} })

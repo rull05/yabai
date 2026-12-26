@@ -5,9 +5,8 @@ import { normalizedContent } from '../transport/envelope.js'
 import type { TransportMedia, TransportSelection } from '../transport/contract.js'
 
 import type { MessageContent, MessageRelayOptions, MessageSendOptions, MessageBody, MessageEnvelope, RuntimeConnection } from '../transport/types.js'
-import { areJidsSameUser, downloadMediaMessage, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
+import { areJidsSameUser, generateMessageIDV2, getContentType, isJidGroup, isLidUser, normalizeMessageContent, pinTypes } from '../transport/protocol.js'
 
-import { DOWNLOADABLE_MESSAGE } from '../constants.js'
 import type { Yabai } from '../yabai/yabai.js'
 import {
   AnyYabaiMessage,
@@ -31,7 +30,6 @@ import { PrivateSender } from '../participant/private-sender.js'
 import {
   getMessageText,
   getMimetype,
-  isDownloadableType,
   isViewonce,
   TEXT_SETTERS,
 } from './content-extractors.js'
@@ -218,29 +216,11 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     }> = {},
     options: Prettify<MessageRelayOptions & { to?: string }> = {},
   ) {
-    if (this._yabai.transportInfo) {
-      const forward = normalizedContent.get(this.webMessage)?.forward
-      if (!forward || Object.keys(modify).length || Object.keys(options).some(key => key !== 'to')) {
-        throw new TransportUnsupportedError('forward with these options')
-      }
-      return traceSpan('send', () => forward(options.to ?? this.webMessage.key.remoteJid!))
+    const forward = normalizedContent.get(this.webMessage)?.forward
+    if (!forward || Object.keys(modify).length || Object.keys(options).some(key => key !== 'to')) {
+      throw new TransportUnsupportedError('forward with these options')
     }
-    const target = this.clone()
-    const serialized = target.serialize()
-
-    if (modify.viewOnce === true) {
-      // @ts-ignore
-      serialized.message[target.type].viewOnce = true
-    } else if (modify.viewOnce === false) {
-      serialized.message = normalizeMessageContent(serialized.message)
-      // @ts-ignore
-      serialized.message[target.type].viewOnce = false
-    }
-
-    let to = this.chat.id
-    if (options.to) to = options.to
-    await traceSpan('send', () => this._conn.relayMessage(to, serialized.message!, options))
-    return serialized
+    return traceSpan('send', () => forward(options.to ?? this.webMessage.key.remoteJid!))
   }
 
   async pin(time: 86400 | 604800 | 2592000) {
@@ -263,53 +243,23 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
   get selection(): TransportSelection | undefined { return normalizedContent.get(this.webMessage)?.selection }
 
   isDownloadable(): boolean {
-    const normalized = normalizedContent.get(this.webMessage)
-    if (normalized) return normalized.download !== undefined
-    return isDownloadableType(this.type, DOWNLOADABLE_MESSAGE)
+    return normalizedContent.get(this.webMessage)?.download !== undefined
   }
 
-  async download<Type extends DownloadType = 'buffer'>(
-    type?: Type,
-  ): Promise<DownloadResult<Type>> {
+  async download<Type extends DownloadType = 'buffer'>(type?: Type): Promise<DownloadResult<Type>> {
     const t = type ?? 'buffer'
     if (t !== 'buffer' && t !== 'stream') throw new TypeError('Invalid media download mode')
-    if (this._yabai.transportInfo) {
-      const download = normalizedContent.get(this.webMessage)?.download
-      if (!download) throw new TransportUnsupportedError('media download')
-      const result = await download(t)
-      if (t === 'buffer' && Buffer.isBuffer(result)) return result as DownloadResult<Type>
-      if (t === 'stream' && result instanceof Readable) {
-        const output = new PassThrough()
-        pipeline(result, output, () => { /* pipeline forwards stream errors to the returned stream */ })
-        return output as DownloadResult<Type>
-      }
-      if (result instanceof Readable) result.destroy()
-      throw new TypeError('Invalid transport media download result')
+    const download = normalizedContent.get(this.webMessage)?.download
+    if (!download) throw new TransportUnsupportedError('media download')
+    const result = await download(t)
+    if (t === 'buffer' && Buffer.isBuffer(result)) return result as DownloadResult<Type>
+    if (t === 'stream' && result instanceof Readable) {
+      const output = new PassThrough()
+      pipeline(result, output, () => { /* pipeline forwards errors to returned stream */ })
+      return output as DownloadResult<Type>
     }
-
-    if (t === 'stream') {
-      const res = await downloadMediaMessage(
-        this.webMessage,
-        'stream',
-        {},
-        {
-          reuploadRequest: this._conn.updateMediaMessage,
-          logger: this._conn.logger,
-        },
-      )
-      return res as unknown as DownloadResult<Type>
-    }
-
-    const res = await downloadMediaMessage(
-      this.webMessage,
-      'buffer',
-      {},
-      {
-        reuploadRequest: this._conn.updateMediaMessage,
-        logger: this._conn.logger,
-      },
-    )
-    return res as unknown as DownloadResult<Type>
+    if (result instanceof Readable) result.destroy()
+    throw new TypeError('Invalid transport media download result')
   }
 
   async send(
@@ -337,7 +287,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
     // A normalized moderation operation may have invalidated the group cache
     // before sending its response. The delivery has already happened; do not
     // require a second metadata request merely to return the sent message.
-    if (this._yabai.transportInfo && isJidGroup(waMessage.key.remoteJid!) && !this._yabai.caches.groups.has(waMessage.key.remoteJid!)) {
+    if (isJidGroup(waMessage.key.remoteJid!) && !this._yabai.caches.groups.has(waMessage.key.remoteJid!)) {
       return YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, jid => this._yabai.ensureTransportGroup(jid, this._conn))
     }
     return deferred ? YabaiMessage.createDeferred(this._yabai, waMessage, this._conn, deferred.load) : YabaiMessage.create(this._yabai, waMessage, this._conn)

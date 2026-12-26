@@ -7,7 +7,6 @@ import { ensureScheduler, getScheduler, type SchedulerOptions, type SchedulerSta
 import { EventEmitter } from 'node:events'
 import { TraceEngine, hasActiveTrace, withoutTrace, traceSpan, traceStatus, traceDetail, type TraceSubscriptions, type TraceOptions, type TraceStats } from '../trace.js'
 
-import NodeCache from '@cacheable/node-cache'
 import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle } from '../transport/types.js'
 import { isJidGroup, isJidStatusBroadcast } from '../transport/protocol.js'
 import P from 'pino'
@@ -20,28 +19,26 @@ import {
   NewFieldName,
   ReservedContextKey,
   AnyYabaiMessage,
-  BaileysConnectedCallback,
+  TransportConnectedCallback,
   YabaiConfig,
   YabaiEventMap,
   MaybeArray,
   MaybePromise,
   ModelRegistry,
-  PairingOptions,
 } from '../types/index.js'
 import { mergeDeep } from '../utils/index.js'
 
 import { Command } from '../command/command.js'
 import type { ContextMode } from '../command/prism.js'
 import type { ExecutionMode } from '../command/compiler.js'
-import { legacyAdapter } from '../transport/legacy.js'
 import { createTransportBridge } from '../transport/bridge.js'
-import { TransportUnsupportedError, type TransportAdapter, type TransportInfo } from '../transport/contract.js'
+import { type TransportAdapter, type TransportInfo } from '../transport/contract.js'
 import { EMPTY_STRING } from '../constants.js'
 import { YabaiMessage, prepareGroupContext, readMessageEnvelope } from '../message/message.js'
 
 import { CommandRegistry, CommandEntry } from './command-registry.js'
 import { GroupMetadataResolver } from './group-metadata-resolver.js'
-import type { AuthState, Logger, YabaiCache } from '../types/index.js'
+import type { Logger, YabaiCache } from '../types/index.js'
 
 import { ApplicationEngine, type ApplicationPhase } from './application.js'
 import { commandDeclaration, PluginError } from './plugin.js'
@@ -49,7 +46,7 @@ import type { AnyPlugin, ApplicationBuilder, ApplicationExtension, ApplicationEx
 import { modelEntries } from '../command/models.js'
 import type { MacroRegistry } from '../command/macro.js'
 
-export type { AuthState, YabaiCache }
+export type { YabaiCache }
 
 
 export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegistry = {}> extends EventEmitter {
@@ -61,14 +58,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public logger: Logger
   public caches: YabaiCache
   public readonly connection: RuntimeConnectionLifecycle
-  /** @deprecated Use connection. Native-specific operations belong in yabai/baileys. */
-  get baileys(): RuntimeConnectionLifecycle { return this.connection }
-  readonly #authState?: MaybePromise<AuthState>
-  public readonly transportInfo?: TransportInfo
-  get authState(): MaybePromise<AuthState> {
-    if (this.#authState === undefined) throw new TransportUnsupportedError('Baileys authentication')
-    return this.#authState
-  }
+  public readonly transportInfo: TransportInfo
 
   #trace?: TraceEngine
   #ingress?: IngressGate
@@ -78,27 +68,22 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   #registry: CommandRegistry
   #groupMetadataResolver: GroupMetadataResolver
 
-  constructor(config: { auth: MaybePromise<AuthState>; baileys?: (inst: Yabai<any, any>) => RuntimeConnectionLifecycle; transport?: never } | { transport: TransportAdapter; auth?: never; baileys?: never }) {
+  constructor(config: { transport: TransportAdapter }) {
     super()
-    if (config.transport && (config.auth !== undefined || config.baileys !== undefined)) throw new TypeError('Choose either transport or native authentication')
-    this.#authState = config.auth
+    if (!config?.transport || Object.keys(config).some(key => key !== 'transport')) throw new TypeError('Yabai requires an explicit transport adapter')
     this.config = { prefix: EMPTY_STRING }
     this.logger = P({ level: 'info' })
-    this.caches = {
-      groups: config.transport ? new Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>() : new NodeCache({ stdTTL: 0, useClones: false }),
-    }
+    const groups = new Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>()
+    this.caches = { groups }
     this.#registry = new CommandRegistry(this.logger)
     this.#groupMetadataResolver = new GroupMetadataResolver(this.logger)
-    if (config.transport) {
-      const groups = this.caches.groups as Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>
-      const bridge = createTransportBridge(this, config.transport, jid => {
-        this.#groupMetadataResolver.invalidate(jid)
-        if (jid === undefined) groups.clear()
-        else groups.delete(jid)
-      })
-      this.connection = bridge.connection
-      this.transportInfo = bridge.info
-    } else this.connection = config.baileys ? config.baileys(this) : legacyAdapter(this)
+    const bridge = createTransportBridge(this, config.transport, jid => {
+      this.#groupMetadataResolver.invalidate(jid)
+      if (jid === undefined) groups.clear()
+      else groups.delete(jid)
+    })
+    this.connection = bridge.connection
+    this.transportInfo = bridge.info
   }
 
   /** Configure once before the first workflow. Use a stable, app-specific namespace. */
@@ -189,7 +174,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return Object.freeze({
       manifestVersion: MANIFEST_VERSION, frameworkVersion: FRAMEWORK_VERSION,
       application: this.#application ? 'managed' : 'standalone', executionMode: this.executionMode, contextMode: this.contextMode,
-      ...(scheduler ? { scheduler } : {}), ...(ingress ? { ingress } : {}), ...(this.transportInfo ? { transport: this.transportInfo } : {}), plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
+      ...(scheduler ? { scheduler } : {}), ...(ingress ? { ingress } : {}), transport: this.transportInfo, plugins: this.#application?.getManifestPlugins() ?? Object.freeze([]),
       models: Object.freeze(root?.models ?? []), macros: Object.freeze(root?.macros ?? []),
       commands: describeCommands([...this.commands].filter(([, entry]) => !this.#application || this.#application.owns(entry.cmd, true)).map(([name, entry]) => [name, entry.cmd] as const), this.config.prefix),
     })
@@ -282,12 +267,6 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   /** @internal Prevent managed dispatch and redirects from escaping the policy tree. */
   isCommandAllowed(command: AnyCommand): boolean { return !this.#application || this.#application.allowsExecution(command) }
 
-  usePairing(opt: PairingOptions): this {
-    if (this.transportInfo) throw new TransportUnsupportedError('Baileys pairing')
-    this.config.pairing = opt
-    return this
-  }
-
   useLogger(logger: Logger): this {
     this.logger = logger
     return this
@@ -298,22 +277,16 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     return this
   }
 
-  useCaches(caches: YabaiCache): this {
-    if (this.transportInfo) throw new TransportUnsupportedError('custom metadata cache')
-    this.caches = mergeDeep(this.caches, caches)
-    return this
-  }
-
   withOptions(options: Partial<YabaiConfig>): this {
     this.config = mergeDeep(this.config, options)
     return this
   }
 
-  async run(cb?: BaileysConnectedCallback): Promise<void> {
+  async run(cb?: TransportConnectedCallback): Promise<void> {
     return this.#trace ? this.#trace.root('startApplication', () => this.runInternal(cb)) : withoutTrace(() => this.runInternal(cb))
   }
 
-  private async runInternal(cb?: BaileysConnectedCallback): Promise<void> {
+  private async runInternal(cb?: TransportConnectedCallback): Promise<void> {
     if (this.#schedulerStopping) throw new Error('Scheduler is stopping')
     this.#ingress?.assertExternal()
     const scheduler = getScheduler(this)

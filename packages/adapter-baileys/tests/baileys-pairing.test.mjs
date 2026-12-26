@@ -2,8 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Yabai } from '../dist/index.js'
-import { buildAdapter } from '../dist/baileys/adapter.js'
+import { buildSocketConnection } from '../dist/baileys/socket.js'
 
 function fixture(registered = false) {
     const sockets = [], configs = [], requests = [], codes = [], errors = [], warnings = []
@@ -13,7 +12,8 @@ function fixture(registered = false) {
     }
     const auth = { state: { creds: { registered }, keys: {} }, async saveCreds() {} }
     let request = async () => 'TESTCODE'
-    const app = new Yabai({ auth, baileys: instance => buildAdapter(instance, config => {
+    const options = { auth, config: { logger }, observeSocket() {} }
+    const connection = buildSocketConnection(options, config => {
         configs.push(config)
         const socket = {
             ev: new EventEmitter(), ws: new EventEmitter(), logger: config.logger,
@@ -22,29 +22,30 @@ function fixture(registered = false) {
         }
         sockets.push(socket)
         return socket
-    }, () => {}) })
-    return { app, logger, sockets, configs, requests, codes, errors, warnings,
+    })
+    return { connection, options, logger, sockets, configs, requests, codes, errors, warnings,
         setRequest(fn) { request = fn },
         configure(number = '628123456789') {
-            app.withOptions({ connectTimeoutMs: 12345 }).useLogger(logger)
-                .usePairing({ number, onCode: code => codes.push(code) })
+            options.config.connectTimeoutMs = 12345
+            options.pairing = { number, onCode: code => codes.push(code) }
         },
     }
 }
 const update = (socket, value = { qr: 'fixture' }) => socket.ev.listeners('connection.update')[0](value)
 
-test('native adapter reads fluent configuration at startup and refreshes it on reconnect', async t => {
+test('native socket reads adapter configuration at startup and refreshes it on reconnect', async t => {
     const f = fixture()
-    t.after(() => f.app.stop())
+    t.after(() => f.connection.disconnect())
     f.configure('+628123456789')
-    await f.app.run()
+    await f.connection.connect()
     assert.equal(f.configs[0].logger, f.logger)
     assert.equal(f.configs[0].connectTimeoutMs, 12345)
     assert.equal(f.configs[0].printQRInTerminal, false)
     await Promise.all([update(f.sockets[0]), update(f.sockets[0])])
     assert.deepEqual(f.requests, ['628123456789'])
     assert.deepEqual(f.codes, ['TESTCODE'])
-    f.app.withOptions({ connectTimeoutMs: 23456 }).usePairing({ number: '628987654321', onCode: code => f.codes.push(code) })
+    f.options.config.connectTimeoutMs = 23456
+    f.options.pairing = { number: '628987654321', onCode: code => f.codes.push(code) }
     await update(f.sockets[0], { connection: 'close' })
     for (let i = 0; i < 150 && f.sockets.length < 2; i++) await delay(20)
     assert.equal(f.sockets.length, 2)
@@ -57,24 +58,24 @@ test('native adapter reads fluent configuration at startup and refreshes it on r
 test('explicit pairing never renders QR for registered credentials; QR mode still renders', async t => {
     const f = fixture(true), qr = fixture()
     const logs = t.mock.method(console, 'log', () => {})
-    t.after(async () => { await f.app.stop(); await qr.app.stop() })
+    t.after(async () => { await f.connection.disconnect(); await qr.connection.disconnect() })
     f.configure()
-    await f.app.run()
+    await f.connection.connect()
     await update(f.sockets[0]); await update(f.sockets[0])
     assert.equal(f.requests.length, 0)
     assert.equal(f.warnings.length, 1)
     assert.equal(logs.mock.callCount(), 0)
-    await qr.app.run()
+    await qr.connection.connect()
     await update(qr.sockets[0])
     assert.equal(logs.mock.callCount(), 1)
 })
 
 test('invalid explicit pairing configuration fails before creating a socket', async t => {
     const f = fixture()
-    t.after(() => f.app.stop())
+    t.after(() => f.connection.disconnect())
     for (const number of ['', 'abc', '0123456789']) {
         f.configure(number)
-        await assert.rejects(f.app.run(), /Pairing requires/)
+        await assert.rejects(f.connection.connect(), /Pairing requires/)
         assert.equal(f.sockets.length, 0)
     }
 })
@@ -82,10 +83,10 @@ test('invalid explicit pairing configuration fails before creating a socket', as
 test('failed pairing request is reported and retried without rendering QR', async t => {
     const f = fixture()
     const logs = t.mock.method(console, 'log', () => {})
-    t.after(() => f.app.stop())
+    t.after(() => f.connection.disconnect())
     f.configure()
     f.setRequest(async () => { throw new Error('fixture pairing failure') })
-    await f.app.run()
+    await f.connection.connect()
     await update(f.sockets[0])
     assert.equal(f.errors.length, 1)
     assert.equal(logs.mock.callCount(), 0)
@@ -97,13 +98,13 @@ test('failed pairing request is reported and retried without rendering QR', asyn
 
 test('a pairing code completing after disconnect is not delivered', async t => {
     const f = fixture()
-    t.after(() => f.app.stop())
+    t.after(() => f.connection.disconnect())
     f.configure()
     let resolve
     f.setRequest(() => new Promise(done => { resolve = done }))
-    await f.app.run()
+    await f.connection.connect()
     const pending = update(f.sockets[0])
-    await f.app.stop()
+    await f.connection.disconnect()
     resolve('STALECODE')
     await pending
     assert.deepEqual(f.codes, [])

@@ -2,7 +2,7 @@
 import { fork } from 'node:child_process'
 import { readFile, writeFile, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
-import { createRequire, isBuiltin } from 'node:module'
+import { isBuiltin } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { performance } from 'node:perf_hooks'
@@ -37,7 +37,7 @@ async function loadApp(filename: string): Promise<Yabai<any, any>> {
     const source = module.createInspectionApp ?? module.default ?? module.app
     const app = await (typeof source === 'function' ? source() : source)
     if (!(app instanceof Yabai)) throw new TypeError('App module must export a Yabai instance or a factory (createInspectionApp preferred)')
-    if (app.applicationPhase === 'running' || app.applicationPhase === 'starting' || app.applicationPhase === 'stopping' || app.baileys.connection) throw new Error('Inspection requires an application that is not connected or starting')
+    if (app.applicationPhase === 'running' || app.applicationPhase === 'starting' || app.applicationPhase === 'stopping' || app.connection.connection) throw new Error('Inspection requires an application that is not connected or starting')
     return app
 }
 type Inspection = { manifest: ApplicationManifest; meanMs?: number }
@@ -86,9 +86,7 @@ async function staticManifest(filename: string): Promise<ApplicationManifest> {
 }
 const inspectText = (m: ApplicationManifest) => `Yabai ${printable(m.frameworkVersion)} | manifest v${m.manifestVersion}\n${m.commands.length} commands | ${m.plugins.length} plugins\n` + m.commands.map(c => '  ' + printable(c.path.join(' '))).join('\n') + '\n'
 function diagnostics() {
-    let baileys = false
-    try { createRequire(import.meta.url).resolve('baileys'); baileys = true } catch { /* optional peer */ }
-    return { frameworkVersion: FRAMEWORK_VERSION, node: process.version, recommendedNode: 24, sqlite: isBuiltin('node:sqlite'), baileysResolvable: baileys }
+    return { frameworkVersion: FRAMEWORK_VERSION, node: process.version, recommendedNode: 24, sqlite: isBuiltin('node:sqlite') }
 }
 /** CLI entry point; return an exit code instead of terminating callers. */
 export async function runCLI(argv: string[], io: { out(text: string): void; err(text: string): void } = { out: text => { process.stdout.write(text) }, err: text => { process.stderr.write(text) } }): Promise<number> {

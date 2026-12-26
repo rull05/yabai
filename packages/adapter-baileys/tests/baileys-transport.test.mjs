@@ -5,8 +5,8 @@ import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { setImmediate as tick, setTimeout as delay } from 'node:timers/promises'
 import { DisconnectReason } from 'baileys'
-import { createBaileysTransport } from 'yabai/baileys'
-import { Command, Yabai } from 'yabai/core'
+import { createTransport } from '../dist/baileys/normalized.js'
+import { Command, Yabai } from '../../../dist/index.js'
 
 const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }
@@ -15,7 +15,7 @@ function fixture(options = {}) {
     const sockets = [], sent = [], ops = [], downloads = []
     let removed = 0, saves = 0, role = 'admin', operationStatus = '200'
     const auth = { state: { creds: {}, keys: {} }, async saveCreds() { saves++ }, async removeCreds() { removed++ } }
-    const adapter = createBaileysTransport({ identity: bot, auth, startupTimeout: 1500, ...options }, ({ logger }) => {
+    const adapter = createTransport({ auth, startupTimeout: 1500, ...options }, ({ logger }) => {
         const socket = {
             ev: new EventEmitter(), ws: new EventEmitter(), logger,
             user: { id: '900:4@s.whatsapp.net', lid: bot.id },
@@ -117,11 +117,12 @@ test('normalized Baileys reconnect clears cached permissions and ignores the rep
     } finally { await f.app.stop() }
 })
 
-test('startup rejects an unexpected identity and shuts down an unopened socket on timeout', async () => {
-    const wrong = fixture({ identity: { id: '8@lid' } })
+test('startup rejects a missing native identity and shuts down an unopened socket on timeout', async () => {
+    const wrong = fixture()
     const opening = wrong.app.run()
-    const rejected = assert.rejects(opening, /expected identity/)
+    const rejected = assert.rejects(opening, /valid authenticated identity/)
     await tick()
+    wrong.sockets[0].user = undefined
     wrong.sockets[0].ev.emit('connection.update', { connection: 'open' })
     await rejected
     assert.equal(wrong.sockets[0].ended, true)
@@ -196,4 +197,34 @@ test('normalized startup rejects terminal disconnects with their status instead 
         assert.equal(f.removed, code === 401 ? 1 : 0)
         await f.app.stop()
     }
+})
+
+
+test('account identity is discovered on startup, normalized and cleared on stop', async () => {
+    const f = fixture()
+    assert.throws(() => f.adapter.identity, /not available/)
+    await start(f)
+    try { assert.deepEqual(f.adapter.identity, bot) }
+    finally { await f.app.stop() }
+    assert.throws(() => f.adapter.identity, /not available/)
+    await start(f)
+    try { assert.deepEqual(f.adapter.identity, bot) }
+    finally { await f.app.stop() }
+})
+
+test('reconnect cannot silently switch the authenticated account', async () => {
+    const f = fixture()
+    const first = await start(f)
+    try {
+        first.ev.emit('connection.update', { connection: 'close' })
+        for (let i = 0; i < 100 && f.sockets.length === 1; i++) await delay(20)
+        const next = f.sockets[1]
+        assert.ok(next)
+        next.user = { id: '800@s.whatsapp.net', lid: '8@lid' }
+        next.ev.emit('connection.update', { connection: 'open' })
+        await tick()
+        assert.equal(next.ended, true)
+        assert.deepEqual(f.adapter.identity, bot)
+        await assert.rejects(f.adapter.sendText({ chatId: alice.phone, text: 'offline' }), /not connected/)
+    } finally { await f.app.stop() }
 })

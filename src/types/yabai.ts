@@ -1,4 +1,4 @@
-import type { GroupMetadata, MessageBody, MessageEnvelope, MessageSendOptions, RuntimeConnection, RuntimeConnectionLifecycle } from '../transport/types.js'
+import type { GroupMetadata, MessageBody, MessageEnvelope, MessageSendOptions, RuntimeConnection } from '../transport/types.js'
 import type {
   Command,
   GroupChat,
@@ -7,22 +7,18 @@ import type {
   YabaiMessage,
   PrivateChat,
   PrivateSender,
-} from '../core.js'
+} from '../index.js'
 import { Includes, MaybeArray, MaybePromise, Prettify } from './common.js'
 
 export type WithProp<T, K extends string, V> = T & Record<K, V>
-
-/** Opaque legacy credentials; native consumers import AuthState from yabai. */
-export type AuthState = {
-  state: unknown
-  saveCreds: () => Promise<void>
-}
 
 export type YabaiCache = {
   groups: {
     get(jid: string): GroupMetadata | undefined
     set(jid: string, metadata: GroupMetadata): void
     has(jid: string): boolean
+    delete(jid: string): boolean
+    clear(): void
   }
 }
 
@@ -111,9 +107,6 @@ export type YabaiContextRedirect = (targetCommand: AnyCommand, input?: RedirectI
 
 export type AnyYabaiContext = YabaiContext<any, any, EmptySingleton> & Record<string, unknown>
 
-/** @deprecated Use RuntimeConnection. */
-export type YabaiWASocket = RuntimeConnection
-
 export type EmptySingleton = {
   decorator: {}
   derive: {}
@@ -143,7 +136,7 @@ export type DefaultContextMetadata = {
 type ContextBase<K extends YabaiCommandScope, M extends CommandMetadata<K>, S extends SingletonBase> =
   (K extends 'all' ? AnyYabaiMessage : YabaiMessage<Extract<K, YabaiMessageKind>>) &
   Omit<YabaiCommandMatchResult, 'subcommand' | 'args'> & {
-    conn: YabaiWASocket
+    conn: RuntimeConnection
     command: Command<K, M, S, any, any, any>
     yabai: Yabai
     readonly conversation: import('../conversation.js').Conversation
@@ -346,16 +339,8 @@ export type YabaiCommand<S extends YabaiCommandScope = 'all'> = {
   meta: YabaiCommandMetadata<S>
 }
 
-export interface PairingOptions {
-  number: string
-  onCode: (code: string) => any
-}
-
 export type YabaiConfig = {
-  [nativeOption: string]: unknown
-  auth?: never
   prefix: MaybeArray<string>
-  pairing?: Partial<PairingOptions>
 }
 
 export type ScopeAssignable<ParentScope, ChildScope> = [
@@ -452,8 +437,6 @@ export type YabaiEventMap = Prettify<{
   'group.leave': { chatId: string; participantIds: readonly string[] }
 }>
 
-/** @deprecated Use RuntimeConnectionLifecycle. */
-export type BaileysConnection = RuntimeConnectionLifecycle
-export type BaileysConnectedCallback = (sock: RuntimeConnection) => void
+export type TransportConnectedCallback = (connection: RuntimeConnection) => void
 export type AllMessages = MessageBody[keyof MessageBody]
 export type WithoutSenderKey = NonNullable<AllMessages>

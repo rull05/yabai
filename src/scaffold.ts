@@ -8,13 +8,14 @@ export type ScaffoldOptions = Readonly<{ template?: ProjectTemplate; framework?:
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const tsconfig = (declaration = false) => json({ compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', rootDir: 'src', outDir: 'dist', strict: true, skipLibCheck: true, declaration }, include: ['src/**/*.ts'] })
 const ignore = 'node_modules/\ndist/\nauth_info/\nstorage/\n.env\n.env.*\n!.env.example\n*.db\n*.db-*\n*.sqlite\n*.sqlite-*\n'
-const boot = `import { useMultiFileAuthState } from 'baileys'\nimport { createApp } from './app.js'\n\nconst app = createApp(await useMultiFileAuthState('auth_info'))\nfor (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {\n    void app.stop().catch(error => { console.error(error); process.exitCode = 1 })\n})\nawait app.run()\n`
+const boot = `import { createInspectionApp } from './app.js'\n\n// Replace the inspection transport with a WhatsApp adapter before connecting.\nconst app = createInspectionApp()\nconsole.log(await app.getManifest())\nconsole.log('Choose a WhatsApp transport adapter in src/index.ts before connecting.')\n`
 const ping = `import { YabaiPlugin } from 'yabai'\n\nexport const ping: YabaiPlugin = new YabaiPlugin({ name: 'ping' })\n    .command('ping', seed => seed.description('Check availability').action('pong'))\n`
 function appSource(imports: string, chain: string): string {
-    return `import { Yabai, type AuthState } from 'yabai'\n${imports}\nexport function createApp(auth: AuthState | Promise<AuthState>) {\n    return new Yabai({ auth }).usePrefix('!')${chain}\n        .compile().prism()\n}\n\n// Inspection never loads or creates account credentials.\nexport function createInspectionApp() {\n    return createApp({\n        get state(): AuthState['state'] { throw new Error('Inspection has no transport credentials') },\n        async saveCreds() { throw new Error('Inspection cannot save credentials') }\n    })\n}\n`
+    return `import { Yabai, type TransportAdapter } from 'yabai'\n${imports}\nexport function createApp(transport: TransportAdapter) {\n    return new Yabai({ transport }).usePrefix('!')${chain}\n        .compile().prism()\n}\n\n// Inspection never opens a connection or creates credentials.\nexport function createInspectionApp() {\n    return createApp({ name: 'inspection', identity: { id: '1@lid' },\n        async start() { throw new Error('Choose a WhatsApp adapter before starting') },\n        async stop() {},\n        async sendText() { throw new Error('Inspection cannot send messages') }\n    })\n}\n`
+
 }
 function botPackage(name: string, framework: string, extra: Record<string, string> = {}) {
-    return { name, version: '0.1.0', private: true, type: 'module', scripts: { build: 'tsc', start: 'node dist/index.js', inspect: 'yabai inspect --app dist/app.js', manifest: 'yabai manifest --app dist/app.js' }, dependencies: { yabai: framework, baileys: '7.0.0-rc14', ...extra }, devDependencies: { typescript: '^7.0.2', '@types/node': '^26.1.2' } }
+    return { name, version: '0.1.0', private: true, type: 'module', scripts: { build: 'tsc', start: 'node dist/index.js', inspect: 'yabai inspect --app dist/app.js', manifest: 'yabai manifest --app dist/app.js' }, dependencies: { yabai: framework, ...extra }, devDependencies: { typescript: '^7.0.2', '@types/node': '^26.1.2' } }
 }
 /** Write a new project only. Never install packages, connect, or overwrite an existing directory. */
 export async function scaffoldProject(directory: string, options: ScaffoldOptions = {}): Promise<readonly string[]> {
@@ -41,12 +42,12 @@ export async function scaffoldProject(directory: string, options: ScaffoldOption
     } else {
         const shared = `@${name}/shared`, bot = `@${name}/bot`
         files.set('package.json', json({ name, private: true, version: '0.1.0', workspaces: ['packages/*', 'apps/*'], scripts: { build: `npm run build --workspace ${shared} && npm run build --workspace ${bot}`, start: `npm run start --workspace ${bot}`, inspect: `npm run inspect --workspace ${bot}`, manifest: `npm run manifest --workspace ${bot}` } }))
-        files.set('packages/shared/package.json', json({ name: shared, version: '0.1.0', private: true, type: 'module', main: 'dist/index.js', types: 'dist/index.d.ts', scripts: { build: 'tsc' }, dependencies: { yabai: framework, baileys: '7.0.0-rc14' }, devDependencies: { typescript: '^7.0.2', '@types/node': '^26.1.2' } }))
+        files.set('packages/shared/package.json', json({ name: shared, version: '0.1.0', private: true, type: 'module', main: 'dist/index.js', types: 'dist/index.d.ts', scripts: { build: 'tsc' }, dependencies: { yabai: framework }, devDependencies: { typescript: '^7.0.2', '@types/node': '^26.1.2' } }))
         files.set('packages/shared/tsconfig.json', tsconfig(true))
         files.set('packages/shared/src/index.ts', ping)
         putBot('apps/bot/', bot, `import { ping } from ${JSON.stringify(shared)}\n`, '\n        .use(ping)', { [shared]: '*' })
     }
-    files.set('README.md', `# ${name}\n\nYabai ${template} starter. Requires Node.js 24 (recommended) and npm.\n\n\`\`\`sh\nnpm install\nnpm run build\nnpm run inspect\nnpm start\n\`\`\`\n\nInspection loads declarations without creating credentials. Start connects to WhatsApp; keep auth_info and storage private. The framework version must be available from your configured registry or a local tarball supplied with --framework.\n`)
+    files.set('README.md', `# ${name}\n\nYabai ${template} starter. Requires Node.js 24 (recommended) and npm.\n\n\`\`\`sh\nnpm install\nnpm run build\nnpm run inspect\nnpm start\n\`\`\`\n\nInspection loads declarations without creating credentials. Start previews the manifest until a WhatsApp adapter is configured in src/index.ts. Keep adapter credentials and storage private. The framework version must be available from your configured registry or a local tarball supplied with --framework.\n`)
     await mkdir(root) // EEXIST protects any existing project, including empty directories.
     for (const [relative, content] of files) {
         const target = join(root, relative)

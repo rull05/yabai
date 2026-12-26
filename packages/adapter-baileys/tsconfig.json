@@ -1,13 +1,19 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "rootDir": "../../src",
+    "rootDir": "./src",
     "outDir": "./dist",
     "declarationMap": false,
     "paths": {
-      "yabai/transport": ["../../dist/transport/contract.d.ts"]
+      "yabai/transport": [
+        "../../dist/transport/contract.d.ts"
+      ]
     }
   },
-  "include": ["../../src/baileys/normalized.ts"],
-  "exclude": ["./dist"]
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "./dist"
+  ]
 }

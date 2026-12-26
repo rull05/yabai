@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { Command, Yabai, YabaiPlugin, t, IngressBatchLimitError, TransportUnsupportedError, MemoryConversationStore } from 'yabai/core'
+import { Command, Yabai, YabaiPlugin, t, IngressBatchLimitError, TransportUnsupportedError, MemoryConversationStore } from 'yabai'
 
 const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }
@@ -97,8 +97,8 @@ test('text-only adapter supports basic group commands but denies protected hydra
         .register(new Command().name('admin').guard(({ sender }) => sender.isAdmin()).action('allowed'))
     await f.app.run(); await f.ingress.receive(msg('!ping', alice, group)); await f.ingress.receive(msg('!admin', alice, group))
     assert.deepEqual(f.sent.map(x => x.text), ['pong']); assert.deepEqual(f.app.transportInfo.capabilities, ['text'])
-    assert.throws(() => f.app.usePairing({}), TransportUnsupportedError)
-    assert.throws(() => f.app.authState, TransportUnsupportedError)
+    assert.equal('usePairing' in f.app, false)
+    assert.equal('authState' in f.app, false)
     await f.app.stop()
 })
 
@@ -140,7 +140,7 @@ test('startup rollback and failed shutdown cannot create a second live adapter',
 })
 
 test('portable package entry runs with Baileys import explicitly forbidden', () => {
-    const script = `import { register } from 'node:module'; register('data:text/javascript,' + encodeURIComponent("export async function resolve(s,c,n){ if(s==='baileys'||s.startsWith('baileys/')) throw new Error('Baileys forbidden'); return n(s,c) }")); const {Yabai,Command}=await import('yabai/core'); let ingress, output; const app=new Yabai({transport:{name:'isolated',identity:{id:'9@lid'},async start(i){ingress=i},async stop(){},async sendText(t){output=t.text;return{id:'out'}}}}).usePrefix('!').prism().compile().register(new Command().name('ping').action('pong')); await app.run(); await ingress.receive({id:'in',chatId:'1@lid',sender:{id:'1@lid'},text:'!ping'}); await app.stop(); if(output!=='pong')throw new Error('bad reply');`
+    const script = `import { register } from 'node:module'; register('data:text/javascript,' + encodeURIComponent("export async function resolve(s,c,n){ if(['baileys','zapo-js','@yabaijs/baileys-adapter','@yabaijs/zapo-adapter'].some(x=>s===x||s.startsWith(x+'/'))) throw new Error('Native SDK forbidden'); return n(s,c) }")); const {Yabai,Command}=await import('yabai'); let ingress, output; const app=new Yabai({transport:{name:'isolated',identity:{id:'9@lid'},async start(i){ingress=i},async stop(){},async sendText(t){output=t.text;return{id:'out'}}}}).usePrefix('!').prism().compile().register(new Command().name('ping').action('pong')); await app.run(); await ingress.receive({id:'in',chatId:'1@lid',sender:{id:'1@lid'},text:'!ping'}); await app.stop(); if(output!=='pong')throw new Error('bad reply');`
     const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', timeout: 15000 })
     assert.equal(child.status, 0, child.stderr || child.error?.message)
 })
@@ -161,7 +161,7 @@ test('stop while startup is pending invalidates ingress and cannot publish a sta
     f.app.register(new Command().name('ping').action('pong'))
     const starting = f.app.run(); await tick(); assert.ok(finish)
     const stopping = f.app.stop(); await tick(); finish()
-    await Promise.all([starting, stopping]); assert.equal(stops, 1); assert.equal(f.app.baileys.connection, null)
+    await Promise.all([starting, stopping]); assert.equal(stops, 1); assert.equal(f.app.connection.connection, null)
     await ingress.receive(msg('!ping')); assert.equal(f.sent.length, 0)
 })
 
@@ -357,4 +357,28 @@ test('standalone ingress drains unscheduled work and reopens only after stopping
         await f.ingress.receive(msg('!hold'))
         assert.deepEqual(f.sent.map(record => record.text), ['done', 'done'])
     } finally { await f.app.stop() }
+})
+
+
+test('core discovers identity only after start, and invalid identity rolls startup back', async () => {
+    let resolved, reads = 0, stops = 0, ingress
+    const adapter = {
+        name: 'discovery',
+        get identity() { reads++; if (!resolved) throw new Error('Not authenticated'); return resolved },
+        async start(value) { ingress = value; resolved = { id: '9@lid', phone: '900@s.whatsapp.net' } },
+        async stop() { stops++; resolved = undefined },
+        async sendText() { return { id: 'out' } },
+    }
+    const app = new Yabai({ transport: adapter })
+    await app.getManifest()
+    assert.equal(reads, 0)
+    await app.run()
+    assert.equal(reads, 1)
+    assert.deepEqual(app.connection.connection.user, { id: '900@s.whatsapp.net', lid: '9@lid' })
+    await assert.rejects(ingress.receive(msg('bad', bot, group)), /Invalid incoming sender identity/)
+    await app.stop()
+    adapter.start = async () => { resolved = { id: 'invalid' } }
+    await assert.rejects(app.run(), /Invalid transport identity/)
+    assert.equal(app.connection.connection, null)
+    assert.equal(stops, 2)
 })

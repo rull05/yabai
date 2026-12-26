@@ -19,12 +19,12 @@ try {
     let count = 0
     for await (const path of walk(dir)) {
         const name = relative(dir, path).split(sep).join('/')
-        assert.ok(!/^src\/(baileys|auth)\//.test(name) && name !== 'src/index.d.ts', `Native file in core graph: ${name}`)
+        assert.ok(!/^src\/(baileys|auth)\//.test(name), `Native file in core graph: ${name}`)
         const source = await readFile(path, 'utf8')
         assert.doesNotMatch(source, /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\bexport\s*\*\s*from\s*)['"](?:baileys(?:\/[^'"]*)?|[^'"]*\/baileys\/[^'"]*)['"]/, name)
         count++
     }
     assert.ok(count > 0)
-    await readFile(join(dir, 'src/core.d.ts'))
+    await readFile(join(dir, 'src/index.d.ts'))
     console.log(`Core declaration graph: ${count} files, no Baileys dependency`)
 } finally { await rm(dir, { recursive: true, force: true }) }

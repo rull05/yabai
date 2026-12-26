@@ -27,9 +27,9 @@ export class GroupSender<R extends YabaiGroupParticipantRole>
   ) {
   
     const primary = chat.findParticipant(id)
-    const alternate = pn && (!primary || yabai.transportInfo) ? chat.findParticipant(pn) : undefined
+    const alternate = pn ? chat.findParticipant(pn) : undefined
     const participant = primary ?? alternate
-    if (yabai.transportInfo && participant) {
+    if (participant) {
       if ((primary && alternate && primary !== alternate) ||
           (id.endsWith('@lid') && participant.id.endsWith('@lid') && id !== participant.id) ||
           (pn && pn !== id && participant.pn && pn !== participant.pn)) {

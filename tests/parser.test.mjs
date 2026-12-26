@@ -1,3 +1,4 @@
+import { fixtureTransport } from './helpers/transport.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Command, Yabai, YabaiPlugin, t, lexCommand, parseFlags, bindArguments, quoteCommandArgument, ValidationError, stop } from '../dist/index.js'
@@ -179,7 +180,7 @@ test('managed plugins propagate parser policies and structured model input', asy
         .command('search', seed => seed.arguments({ query: 'query' }).options({ tags: 'tags' })
             .onError((_, error) => { errors.push(error) }).action(({ args, options }) => { values.push([args.query, options.tags]) }))
     const log = { info() {}, warn() {}, error({err} = {}) { if (err) throw err }, trace() {}, debug() {}, child() { return this } }
-    const app = new Yabai({ auth: Promise.resolve({}), baileys: () => ({ connection: null, async connect() {}, async disconnect() {} }) }).useLogger(log).usePrefix('!').use(feature)
+    const app = new Yabai({ transport: fixtureTransport({ async connect() {}, async disconnect() {} }) }).useLogger(log).usePrefix('!').use(feature)
     const send = text => app.handle({ key: { remoteJid: '12345@s.whatsapp.net', id: 'test' }, message: { conversation: text } }, { logger: log })
     await app.run()
     try {

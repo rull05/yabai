@@ -10,12 +10,14 @@ export type ParticipantIndex = {
 }
 
 
-const cache = new WeakMap<GroupMetadata, ParticipantIndex>()
+const caches = new WeakMap<Yabai<any, any>, WeakMap<GroupMetadata, ParticipantIndex>>()
 
 export const getParticipantIndex = (
   yabai: Yabai<any, any>,
   metadata: GroupMetadata,
 ): ParticipantIndex => {
+  let cache = caches.get(yabai)
+  if (!cache) { cache = new WeakMap(); caches.set(yabai, cache) }
   const cached = cache.get(metadata)
   if (cached) return cached
 

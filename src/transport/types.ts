@@ -110,8 +110,6 @@ export interface RuntimeConnection {
     user?: { id: string; lid?: string | null }
     logger: Logger
     sendMessage(jid: string, content: MessageContent, options?: MessageSendOptions): Promise<MessageEnvelope | undefined>
-    relayMessage(jid: string, message: MessageBody, options: MessageRelayOptions): Promise<unknown>
-    updateMediaMessage(message: MessageEnvelope): Promise<unknown>
     groupMetadata(jid: string): Promise<GroupMetadata>
     groupParticipantsUpdate(jid: string, participants: string[], action: TransportParticipantAction): Promise<unknown>
     groupSettingUpdate(jid: string, setting: TransportGroupSetting): Promise<void>
