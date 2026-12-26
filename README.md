@@ -4,20 +4,24 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.1 — Core independence (development prerelease).** No native SDK is
-required by `yabai`. The only supported constructor is `new Yabai({ transport })`.
-This is an intentional breaking release; v1 documentation is historical until
-updated. See [alpha.1 migration and verification](docs/V2-ALPHA-1.md).
+**2.0.0-alpha.2 — Composable applications (development prerelease).** No native SDK is
+required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
+for runnable applications. See [plugin composition](docs/PLUGINS.md) and
+[alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.
+Older v1 guides may still describe the previous runtime.
 
 ## Application
 
 ```ts
 import { Yabai, type TransportAdapter } from 'yabai'
 
+const ping = new Yabai()
+    .command('ping', c => c.action('Pong!'))
+
 export function createApp(transport: TransportAdapter) {
     return new Yabai({ transport })
         .usePrefix('!')
-        .command('ping', c => c.action('Pong!'))
+        .use(ping)
         .compile().prism()
 }
 ```
@@ -42,7 +46,7 @@ The adapter discovers the account identity automatically after authentication.
 Use `pairing` in adapter options for pairing-code authentication. Credentials
 and native connection configuration stay outside the framework.
 
-| Package | State in alpha.1 |
+| Package | State in alpha.2 |
 | --- | --- |
 | `yabai` | Independent core candidate |
 | `@yabaijs/baileys-adapter` | Extracted normalized implementation; local package |

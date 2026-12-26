@@ -36,6 +36,7 @@ export class ApplicationEngine {
     #pluginEdges = new Map<string, string[]>()
     #entered: PluginDefinition[] = []
     #context?: PluginContext<any>
+    #definition?: PluginDefinition
     #accepting = false
     #stopRequested = false
     #transportStarted = false
@@ -52,7 +53,18 @@ export class ApplicationEngine {
     }
     get phase(): Phase { return this.#phase }
     private assertDeclaring(): void {
-        if (this.#phase !== 'declaring') throw new PluginError('PLUGIN_STATE', 'Application declarations are sealed after prepare begins')
+        if (this.#phase !== 'declaring' || this.#definition) throw new PluginError('PLUGIN_STATE', 'Application declarations are sealed after prepare or plugin composition begins')
+    }
+    /** Capture declarations, never a live command tree or transport. */
+    getPluginDefinition(name: string): PluginDefinition {
+        return this.#definition ??= Object.freeze({
+            name,
+            dependencies: Object.freeze([...this.#sources]),
+            extensions: Object.freeze([...this.#extensions]),
+            commands: Object.freeze([...this.#commands]),
+            start: Object.freeze([...this.#startHooks]),
+            stop: Object.freeze([...this.#stopHooks]),
+        })
     }
     use(source: PluginSource): void { this.assertDeclaring(); this.#sources.push(observeSource(source)) }
     extend(fn: ApplicationExtension): void { this.assertDeclaring(); this.#extensions.push(fn) }

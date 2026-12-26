@@ -37,13 +37,14 @@ try {
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
-import { Command, Yabai } from 'yabai'
+import { Yabai } from 'yabai'
 const require = createRequire(import.meta.url)
 for (const dependency of ['baileys', 'fluent-ffmpeg']) {
     assert.throws(() => require.resolve(dependency), { code: 'MODULE_NOT_FOUND' })
 }
 const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
-const app = new Yabai({ transport: adapter }).usePrefix('!').register(new Command().name('ping').action('pong'))
+const ping = new Yabai().command('ping', c => c.action('pong'))
+const app = new Yabai({ transport: adapter }).usePrefix('!').use(ping)
 await app.run()
 try {
     await adapter.receive({ id: 'in', sender: { id: '1@lid' }, chatId: '1@lid', text: '!ping' })
@@ -53,11 +54,37 @@ try {
     run(process.execPath, ['smoke.mjs'], consumer)
     await writeFile(join(consumer, 'smoke.ts'), `
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
-import { Yabai, type TransportAdapter } from 'yabai'
+import { Yabai, t, type TransportAdapter } from 'yabai'
 const adapter: TransportAdapter = new MemoryAdapter({ identity: { id: '9@lid' } })
+export const plugin = new Yabai().decorate('label', 'pong').state('count', 0)
+    .model({ input: t.int().required() })
+    .extend(seed => seed.macro({ tagged: (tag: string) => ({ decorator: { tag } }) }))
+export const nested = new Yabai().use(plugin)
 export const app = new Yabai({ transport: adapter })
+    .extend(seed => seed.macro({ marked: (mark: string) => ({ decorator: { mark } }) }))
+    .use(nested)
+    .command('ping', c => c.arguments({ number: 'input' }).configure({ tagged: 'x', marked: 'y' })
+        .action(({ label, store, args, tag, mark }) => label + (store.count + args.number) + tag + mark))
 `)
     run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'smoke.ts'], consumer)
+    const declaration = await readFile(join(consumer, 'smoke.d.ts'), 'utf8')
+    assert.doesNotMatch(declaration, /(?:node_modules[\\/]|['"]yabai\/(?!transport['"]))/)
+    // Verify the emitted module is consumable, not just that emit succeeded.
+    await writeFile(join(consumer, 'downstream.ts'), `
+import { Yabai, type TransportAdapter } from 'yabai'
+import { plugin, app } from './smoke.js'
+declare const adapter: TransportAdapter
+export const downstream = new Yabai({ transport: adapter }).use(plugin)
+    .command('check', c => c.action(({ label, store }) => {
+        const text: string = label
+        const count: number = store.count
+        // @ts-expect-error plugin state remains typed after declaration emit
+        store.count = 'bad'
+        return text + count
+    }))
+const count: number = app.store.count
+`)
+    run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'downstream.ts'], consumer)
     console.log('Packed memory adapter and core ran and emitted consumer types without Baileys or fluent-ffmpeg')
     const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/adapter-baileys/package.json'), 'utf8'))
     const baileys = adapterManifest.peerDependencies.baileys
@@ -79,7 +106,7 @@ const nativeAdapter = await import('@yabaijs/baileys-adapter')
 const { createTransport } = nativeAdapter
 assert.equal(typeof createTransport, 'function')
 assert.equal('createBaileysTransport' in nativeAdapter, false)
-const { Command, Yabai } = await import('yabai')
+const { Yabai } = await import('yabai')
 let sent
 const socket = {
     ev: new EventEmitter(),
@@ -95,7 +122,8 @@ const adapter = createTransport({
     auth: { state: { creds: {}, keys: {} }, async saveCreds() {} },
     startupTimeout: 1000,
 }, config => Object.assign(socket, { logger: config.logger }))
-const app = new Yabai({ transport: adapter }).usePrefix('!').register(new Command().name('ping').action('pong'))
+const ping = new Yabai().command('ping', c => c.action('pong'))
+const app = new Yabai({ transport: adapter }).usePrefix('!').use(ping)
 const started = app.run()
 await tick()
 socket.ev.emit('connection.update', { connection: 'open' })
@@ -115,7 +143,9 @@ declare const options: TransportOptions
 const adapter: TransportAdapter = createTransport({ auth: options.auth })
 // @ts-expect-error account identity is discovered, not configured
 createTransport({ auth: options.auth, identity: { id: '9@lid' } })
-export const app = new Yabai({ transport: adapter })
+export const plugin = new Yabai().decorate('label', 'pong')
+export const app = new Yabai({ transport: adapter }).use(plugin)
+    .command('ping', c => c.action(({ label }) => label))
 `)
     // Baileys RC and its Rust bridge currently ship declaration errors. Keep
     // strict checking for consumer source, as in the existing native build.

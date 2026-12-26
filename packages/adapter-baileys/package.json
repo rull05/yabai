@@ -1,6 +1,6 @@
 {
   "name": "@yabaijs/baileys-adapter",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "description": "Normalized Baileys transport for Yabai applications",
   "type": "module",
   "license": "MIT",
@@ -24,7 +24,7 @@
   ],
   "peerDependencies": {
     "baileys": "7.3.0",
-    "yabai": "2.0.0-alpha.1",
+    "yabai": "2.0.0-alpha.2",
     "mongodb": "^7.10.1",
     "pg": "^8.22.0"
   },

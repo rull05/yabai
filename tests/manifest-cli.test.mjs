@@ -26,7 +26,7 @@ test('CLI inspects trusted modules without connecting, separates stdout/stderr, 
 
 test('CLI usage, doctor, benchmark and failure output have explicit exit codes', async t => {
     const dir = await temp(t), file = join(dir, 'app.mjs')
-    assert.equal(run('--version').stdout.trim(), '2.0.0-alpha.1'); assert.equal(run('manifest').status, 2); assert.equal(run('nope').status, 2)
+    assert.equal(run('--version').stdout.trim(), '2.0.0-alpha.2'); assert.equal(run('manifest').status, 2); assert.equal(run('nope').status, 2)
     assert.equal(typeof JSON.parse(run('doctor', '--json').stdout).sqlite, 'boolean')
     await writeFile(file, `import { Yabai } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}; export default () => new Yabai({transport:{name:'inspection',identity:{id:'1@lid'},async start(){},async stop(){},async sendText(){throw new Error('must not send')}}}).command('ping', c=>c.action('pong'))`)
     const bench = run('benchmark', '--app', file, '--iterations', '3', '--json')
@@ -54,4 +54,15 @@ test('all four scaffold layouts are generated without auth files, install or ove
     }
     assert.equal(run('init', join(dir, 'cli-project'), '--template', 'standard').status, 0)
     assert.equal(run('init', join(dir, 'bad-template'), '--template', 'unknown').status, 2)
+})
+
+
+test('CLI inspects a transport-free Yabai plugin without starting it', async t => {
+    const dir = await temp(t), file = join(dir, 'plugin.mjs')
+    await writeFile(file, `import { Yabai } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)}; export default new Yabai().command('ping', c => c.action('pong')).onApplicationStart(() => { throw new Error('must not start') })`)
+    const result = run('manifest', '--app', file)
+    assert.equal(result.status, 0, result.stderr)
+    const manifest = JSON.parse(result.stdout)
+    assert.equal(manifest.commands[0].name, 'ping')
+    assert.equal('transport' in manifest, false)
 })
