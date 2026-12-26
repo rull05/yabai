@@ -5,6 +5,7 @@ import { IdEntry, YabaiSender } from '../types/index.js'
 import type { GroupSender } from './group-sender.js'
 
 export class PrivateSender implements YabaiSender<'private'> {
+  id: string
   jid?: string
   lid?: string
   pn?: string
@@ -12,7 +13,9 @@ export class PrivateSender implements YabaiSender<'private'> {
   user: string
 
   constructor({ id, pn }: IdEntry, message: MessageEnvelope) {
-    Object.assign(this, senderIdentity(id, pn))
+    const identity = senderIdentity(id, pn)
+    this.id = identity.id
+    Object.assign(this, identity)
     this.user = this.pn ?? this.lid?.split('@')[0] ?? ''
     this.pushName = message.pushName ?? this.user
   }

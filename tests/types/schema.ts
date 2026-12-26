@@ -45,11 +45,16 @@ new Command().name('types').options({ count: defaulted, mode: literal, verbose: 
     const verbose: boolean | undefined = ctx.options.verbose
     const text: string = ctx.args.text
     const sender: YabaiSender<YabaiMessageKind> = ctx.args.user
+    const id: string = sender.id
     const jid: string | undefined = sender.jid
     const lid: string | undefined = sender.lid
     const pn: string | undefined = sender.pn
-    // @ts-expect-error ambiguous sender.id was removed
-    sender.id
+    // @ts-expect-error linked ID may be unavailable
+    const requiredLid: string = sender.lid
+    // @ts-expect-error phone-number JID may be unavailable
+    const requiredJid: string = sender.jid
+    // @ts-expect-error phone number may be unavailable
+    const requiredPn: string = sender.pn
     // @ts-expect-error optional flags can be absent
     const requiredFlag: boolean = ctx.options.verbose
     // @ts-expect-error count is numeric

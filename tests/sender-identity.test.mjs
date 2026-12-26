@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { PrivateSender, Yabai, t } from 'yabai'
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 
-const fields = sender => ({ jid: sender.jid, lid: sender.lid, pn: sender.pn })
-const both = { jid: '628123@s.whatsapp.net', lid: '12345@lid', pn: '628123' }
-const lidOnly = { jid: undefined, lid: '12345@lid', pn: undefined }
-const jidOnly = { jid: '628123@s.whatsapp.net', lid: undefined, pn: '628123' }
+const fields = sender => ({ id: sender.id, jid: sender.jid, lid: sender.lid, pn: sender.pn })
+const both = { id: '12345@lid', jid: '628123@s.whatsapp.net', lid: '12345@lid', pn: '628123' }
+const lidOnly = { id: '12345@lid', jid: undefined, lid: '12345@lid', pn: undefined }
+const jidOnly = { id: '628123@s.whatsapp.net', jid: '628123@s.whatsapp.net', lid: undefined, pn: '628123' }
 const bot = { id: '9@lid', phone: '999@s.whatsapp.net' }
 const user = { id: both.lid, phone: both.jid }
 const group = '123@g.us'
@@ -21,9 +21,13 @@ test('sender fields classify normalized addresses regardless of input order', ()
     ]) {
         const sender = new PrivateSender(entry, { key: {} })
         assert.deepEqual(fields(sender), expected)
-        assert.equal('id' in sender, false)
+        assert.equal(sender.id, sender.lid ?? sender.jid)
     }
     assert.throws(() => new PrivateSender({ id: both.jid, pn: '628456@s.whatsapp.net' }, { key: {} }), /Conflicting/)
+    assert.throws(() => new PrivateSender({ id: both.lid, pn: '456@lid' }, { key: {} }), /Conflicting/)
+    for (const id of ['', 'not-a-jid', '123@g.us']) {
+        assert.throws(() => new PrivateSender({ id }, { key: {} }), /Missing valid/)
+    }
 })
 
 for (const compiled of [false, true]) test(`sender identity survives routing, group metadata, mentions and quotes (${compiled ? 'compiled' : 'dynamic'})`, async () => {
@@ -47,7 +51,7 @@ for (const compiled of [false, true]) test(`sender identity survives routing, gr
         await adapter.receive({ id: 'five', chatId: group, sender: { id: both.jid }, text: '!identity',
             mentions: [both.lid, both.jid], quoted: { id: 'q', sender: { id: both.lid }, text: 'quoted' } })
         assert.deepEqual(seen.slice(0, 4).map(x => x.sender), [both, both, jidOnly, lidOnly])
-        assert.deepEqual(seen[4], { sender: both, mentions: [both, both], quoted: both, bot: { jid: bot.phone, lid: bot.id, pn: '999' }, participant: both, same: true, role: true, serialized: both.jid })
+        assert.deepEqual(seen[4], { sender: both, mentions: [both, both], quoted: both, bot: { id: bot.id, jid: bot.phone, lid: bot.id, pn: '999' }, participant: both, same: true, role: true, serialized: both.jid })
         assert.equal(t.user().parse('@628123', { context: { mentions: [seen[4].sender] } }), seen[4].sender)
     } finally { await app.stop() }
 })
@@ -61,6 +65,7 @@ for (const account of [{ id: bot.phone }, { id: bot.id }, bot]) test(`outgoing s
     try {
         await adapter.receive({ id: 'ping', chatId: both.lid, sender: user, text: '!ping' })
         assert.deepEqual(outgoing, {
+            id: account.id,
             jid: account.phone ?? (account.id.endsWith('@s.whatsapp.net') ? account.id : undefined),
             lid: account.id.endsWith('@lid') ? account.id : undefined,
             pn: account.phone || account.id.endsWith('@s.whatsapp.net') ? '999' : undefined,

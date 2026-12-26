@@ -10,9 +10,7 @@ export const database = new YabaiPlugin({ name: 'database' })
 export const security = new YabaiPlugin({ name: 'security' })
     .use(database)
     .extend(seed => seed.resolve(({ sender, db }) => {
-        const address = sender.lid ?? sender.jid
-        if (!address) throw new Error('Missing sender identity')
-        return { user: db.find(address) }
+        return { user: db.find(sender.id) }
     }))
     .extend(seed => seed.macro({ quota: (duration: number) => ({ cooldown: { duration, scope: 'sender' as const } }) }))
     .command('profile', seed => seed.action(({ user, store }) => { store.queries++; return user.name }))

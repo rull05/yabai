@@ -67,9 +67,7 @@ const database = new YabaiPlugin({ name: 'database' })
 const profiles = new YabaiPlugin({ name: 'profiles' })
     .use(database)
     .extend(seed => seed.resolve(({ sender, db }) => {
-        const address = sender.lid ?? sender.jid
-        if (!address) throw new Error('Missing sender identity')
-        return { user: db.find(address) }
+        return { user: db.find(sender.id) }
     }))
     .command('profile', seed => seed.action(({ user, store }) => {
         store.queries++

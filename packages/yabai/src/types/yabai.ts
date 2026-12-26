@@ -62,8 +62,10 @@ export type YabaiChat<Kind extends YabaiMessageKind> = Kind extends 'group'
   ? YabaiChatGroup
   : YabaiChatPrivate
 
-/** Only known account aliases are present; a LID is not a phone number. */
+/** A primary address is always present; only verified aliases are exposed. */
 export type SenderIdentity = {
+  /** Primary address: prefer a known LID, otherwise the full phone-number JID. */
+  id: string
   /** Full phone-number JID, e.g. 628123@s.whatsapp.net. */
   jid?: string
   /** Full linked ID, e.g. 123456@lid. */

@@ -10,8 +10,7 @@ export const kick = new Command()
         !(args.target.jid && args.target.jid === chat.bot.jid))
     .cooldown({ duration: 5_000, scope: 'sender', response: 'Please wait' })
     .action(async ({ chat, args }) => {
-        const address = args.target.lid ?? args.target.jid
-        return address && await chat.kick(address) ? 'User removed' : 'Unable to remove user'
+        return await chat.kick(args.target.id) ? 'User removed' : 'Unable to remove user'
     })
 
 // Keep the example exported: declaration emit must preserve the command's

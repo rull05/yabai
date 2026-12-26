@@ -184,7 +184,7 @@ export class YabaiMessage<const Kind extends YabaiMessageKind = 'private'> {
       remoteJid: this.chat.id,
       id: this.webMessage.key?.id || generateMessageIDV2(this._conn.user?.id),
       fromMe: true,
-      participant: this.isGroup() ? (this.webMessage.key.participant ?? this.sender.lid ?? this.sender.jid) : undefined,
+      participant: this.isGroup() ? (this.webMessage.key.participant ?? this.sender.id) : undefined,
     }
 
     return {

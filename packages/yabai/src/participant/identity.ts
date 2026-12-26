@@ -15,5 +15,7 @@ export function senderIdentity(...addresses: (string | null | undefined)[]): Sen
       lid = normalized
     }
   }
-  return { jid, lid, pn: jid?.slice(0, -'@s.whatsapp.net'.length) }
+  const id = lid ?? jid
+  if (!id) throw new Error('Missing valid transport participant identity')
+  return { id, jid, lid, pn: jid?.slice(0, -'@s.whatsapp.net'.length) }
 }
