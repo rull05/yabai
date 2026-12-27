@@ -17,7 +17,9 @@ export class GroupMetadataResolver {
     else { this.#tokens.delete(jid); this.#inFlight.delete(jid); this.#lastFailureAt.delete(jid) }
   }
 
-  constructor(private readonly logger: Logger) {}
+  constructor(private logger: Logger) {}
+
+  setLogger(logger: Logger): void { this.logger = logger }
 
   async ensureCached(jid: string, conn: RuntimeConnection, caches: YabaiCache): Promise<void> {
     return traceSpan('metadata', () => this.resolve(jid, conn, caches))

@@ -96,7 +96,7 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
     if (config.name !== undefined && (typeof config.name !== 'string' || !config.name.trim() || config.name !== config.name.trim())) throw new PluginError('INVALID_PLUGIN', 'Plugin name must be a nonempty trimmed string')
     if (config.transport !== undefined && config.name !== undefined) throw new PluginError('INVALID_PLUGIN', 'Only a transport-free Yabai can have a plugin name')
     this.config = { prefix: EMPTY_STRING }
-    this.logger = P({ level: 'info' })
+    this.logger = P({ level: 'silent' })
     const groups = new Map<string, NonNullable<ReturnType<YabaiCache['groups']['get']>>>()
     this.caches = { groups }
     this.#registry = new CommandRegistry(this.logger)
@@ -308,6 +308,8 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
 
   useLogger(logger: Logger): this {
     this.logger = logger
+    this.#registry.setLogger(logger)
+    this.#groupMetadataResolver.setLogger(logger)
     return this
   }
 

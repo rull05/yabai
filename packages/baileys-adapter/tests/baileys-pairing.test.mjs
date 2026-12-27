@@ -55,7 +55,7 @@ test('native socket reads adapter configuration at startup and refreshes it on r
     assert.deepEqual(f.requests, ['628123456789', '628987654321'])
 })
 
-test('explicit pairing never renders QR for registered credentials; QR mode still renders', async t => {
+test('explicit pairing never renders QR for registered credentials; QR mode requires an explicit callback', async t => {
     const f = fixture(true), qr = fixture()
     const logs = t.mock.method(console, 'log', () => {})
     t.after(async () => { await f.connection.disconnect(); await qr.connection.disconnect() })
@@ -67,7 +67,12 @@ test('explicit pairing never renders QR for registered credentials; QR mode stil
     assert.equal(logs.mock.callCount(), 0)
     await qr.connection.connect()
     await update(qr.sockets[0])
-    assert.equal(logs.mock.callCount(), 1)
+    assert.equal(logs.mock.callCount(), 0)
+    const qrs = []
+    qr.options.onQr = value => qrs.push(value)
+    await update(qr.sockets[0])
+    assert.deepEqual(qrs, ['fixture'])
+    assert.equal(logs.mock.callCount(), 0)
 })
 
 test('invalid explicit pairing configuration fails before creating a socket', async t => {
@@ -108,4 +113,16 @@ test('a pairing code completing after disconnect is not delivered', async t => {
     resolve('STALECODE')
     await pending
     assert.deepEqual(f.codes, [])
+})
+
+
+test('pairing codes are not printed without an explicit callback', async t => {
+    const f = fixture()
+    const logs = t.mock.method(console, 'log', () => {})
+    t.after(() => f.connection.disconnect())
+    f.options.pairing = { number: '628123456789' }
+    await f.connection.connect()
+    await update(f.sockets[0])
+    assert.deepEqual(f.requests, ['628123456789'])
+    assert.equal(logs.mock.callCount(), 0)
 })

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,4 +95,19 @@ test('SQLite rejects damaged state instead of resetting ownership or logging sto
     } finally {
         editor.close()
     }
+})
+
+
+test('SQLite supports a caller-selected nested path and filename', options, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'yabai-custom-db-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'custom', 'workflows', 'bot-state.sqlite')
+    await assert.rejects(SqliteConversationStore.open({ path }))
+    const store = await SqliteConversationStore.open({ path, createDirectory: true, capacity: 4 })
+    try {
+        assert.equal(await store.commit('owner', start), 'applied')
+        assert.equal((await stat(path)).isFile(), true)
+    } finally { store.close() }
+    const reopened = await SqliteConversationStore.open(path)
+    try { assert.equal((await reopened.read('owner')).step, 'confirm') } finally { reopened.close() }
 })

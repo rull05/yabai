@@ -1,6 +1,6 @@
 # @yabaijs/zapo-adapter
 
-Initial Zapo transport for Yabai 2.0.0-alpha.6, developed against the Zapo
+Initial Zapo transport for Yabai 2.0.0-alpha.6.1, developed against the Zapo
 1.14.0 source. The package accepts a user-configured Zapo store and creates its own `WaClient`
 when started. It does not import Baileys or destroy your store.
 Only the bootstrap is adapter-specific; the application stays portable.
@@ -38,6 +38,8 @@ const app = createApp(transport)
 await app.run()
 process.once('SIGINT', () => { void app.stop().catch(console.error) })
 ```
+
+The adapter and native client are silent by default. Pass `logger: new ConsoleLogger('info')` (imported from `zapo-js`) to `createTransport` to enable native logging. `onError`, `onQr` and `pairing.onCode` are explicit output hooks. Core logging is enabled separately with `app.useLogger()`; Zapo's message-first logger is not the same interface as Yabai's core logger.
 
 Keep credentials, QR payloads and pairing codes private. If using QR mode,
 render the payload with your own QR renderer via `onQr`; this adapter does not

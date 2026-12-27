@@ -66,7 +66,26 @@ export interface ZapoAuthStore {
     destroyCaches(): Promise<void>
     destroy(): Promise<void>
 }
+/** Structural Zapo logger: matches the native SDK's message-first logger API. */
+export type ZapoLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error'
+export interface ZapoLogger {
+    readonly level: ZapoLogLevel
+    trace(message: string, context?: Readonly<Record<string, unknown>>): void
+    debug(message: string, context?: Readonly<Record<string, unknown>>): void
+    info(message: string, context?: Readonly<Record<string, unknown>>): void
+    warn(message: string, context?: Readonly<Record<string, unknown>>): void
+    error(message: string, context?: Readonly<Record<string, unknown>>): void
+    child(bindings: Readonly<Record<string, unknown>>, options?: { readonly level?: ZapoLogLevel }): ZapoLogger
+}
+function noop(): void {}
+// Zapo has no silent level; use its highest level and discard every record.
+const silentLogger: ZapoLogger = Object.freeze({
+    level: 'error', trace: noop, debug: noop, info: noop, warn: noop, error: noop,
+    child: () => silentLogger,
+})
 export interface TransportOptions {
+    /** Native Zapo logger. Silent unless explicitly supplied. */
+    readonly logger?: ZapoLogger
     /** Caller selects and configures storage; the adapter never destroys it. */
     readonly auth: ZapoAuthStore
     /** Stable native session key. Defaults to "yabai". */
@@ -84,7 +103,7 @@ const owners = new WeakMap<ZapoAuthStore, Set<string>>()
 // The SDK remains an optional peer for SDK-free builds and fixture tests.
 // Its constructor and the actual WaStore are checked by the native type test.
 const nativePackage = 'zapo-js'
-type NativeConstructor = new (options: { store: ZapoAuthStore; sessionId: string }) => ZapoClient
+type NativeConstructor = new (options: { store: ZapoAuthStore; sessionId: string }, logger: ZapoLogger) => ZapoClient
 const group = /^\d+(?:-\d+)?@g\.us$/
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id)
 function canonical(value: unknown): string | undefined {
@@ -160,7 +179,10 @@ export function createTransport(options: TransportOptions): TransportAdapter {
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid Zapo startup timeout')
     if (options.pairing && !/^\d+$/.test(options.pairing.number)) throw new TypeError('Zapo pairing number must contain digits only')
     let current: Session | undefined
-    function report(error: unknown): void { try { options.onError?.(error) } catch { /* observers cannot break lifecycle */ } }
+    function report(error: unknown): void {
+        try { options.logger?.error('Zapo adapter ingress failed', { error }) } catch { /* loggers cannot break lifecycle */ }
+        try { options.onError?.(error) } catch { /* observers cannot break lifecycle */ }
+    }
     function active(session: Session): boolean { return current === session && session.ready && !session.failed }
     function ready(): Session {
         if (!current || !active(current)) throw new TransportError('NOT_READY', 'Zapo transport is not connected')
@@ -268,7 +290,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                         if (!ownedClient) {
                             const { WaClient } = await import(nativePackage) as { WaClient: NativeConstructor }
                             if (!session.accepting || session.failed) return
-                            ownedClient = new WaClient({ store: auth, sessionId })
+                            ownedClient = new WaClient({ store: auth, sessionId }, options.logger ?? silentLogger)
                         }
                         if (!session.accepting || session.failed) return
                         const client = ownedClient
