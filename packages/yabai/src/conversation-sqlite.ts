@@ -1,9 +1,19 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import {
     copyState, transitionConversation, validateConversationChange, validateConversationKey, validateIdentifier,
     type ConversationChange, type ConversationRecord, type ConversationResult,
     type ConversationSnapshot, type ConversationStore,
 } from './conversation-store.js'
+
+export interface SqliteConversationStoreOptions {
+    /** Database filename or path; relative paths resolve from the working directory. */
+    readonly path: string
+    readonly capacity?: number
+    /** Create missing parent directories. Off by default. */
+    readonly createDirectory?: boolean
+}
 
 /** Local, durable workflow storage. The caller owns the connection and must close it. */
 export class SqliteConversationStore implements ConversationStore {
@@ -36,10 +46,18 @@ export class SqliteConversationStore implements ConversationStore {
         `)
     }
 
-    static async open(path: string, capacity = 1024): Promise<SqliteConversationStore> {
+    static open(path: string, capacity?: number): Promise<SqliteConversationStore>
+    static open(options: SqliteConversationStoreOptions): Promise<SqliteConversationStore>
+    static async open(input: string | SqliteConversationStoreOptions, legacyCapacity = 1024): Promise<SqliteConversationStore> {
+        const options: SqliteConversationStoreOptions = typeof input === 'string'
+            ? { path: input, capacity: legacyCapacity } : input
+        if (!options || typeof options !== 'object') throw new TypeError('Invalid conversation database options')
+        const { path, capacity = 1024, createDirectory = false } = options
         if (typeof path !== 'string' || !path.trim()) throw new TypeError('Invalid conversation database path')
         if (!Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Invalid conversation store capacity')
+        if (typeof createDirectory !== 'boolean') throw new TypeError('Invalid createDirectory option')
         const { DatabaseSync } = await import('node:sqlite')
+        if (createDirectory && path !== ':memory:') await mkdir(dirname(path), { recursive: true })
         const db = new DatabaseSync(path)
         try {
             return new SqliteConversationStore(db, capacity)

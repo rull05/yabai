@@ -4,7 +4,7 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.6 — Initial Zapo adapter (development prerelease).** No native SDK is
+**2.0.0-alpha.6.1 — Initial Zapo adapter (development prerelease).** No native SDK is
 required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
 for runnable applications. See [plugin composition](docs/PLUGINS.md) and
 [alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.
@@ -114,3 +114,28 @@ and [Baileys adapter](packages/baileys-adapter/README.md).
 License: MIT.
 
 See [Transport SDK](docs/TRANSPORT-SDK.md) for the adapter lifecycle and capability contract.
+
+## Logging and conversation database
+
+Yabai, Baileys and Zapo are silent by default. To enable diagnostics, explicitly
+pass a native `logger` to the adapter's `createTransport` and/or use
+`app.useLogger(logger)` for framework and command registration logs. Native
+loggers are adapter-specific; the core accepts its own Pino-compatible logger.
+QR and pairing codes require explicit `onQr` or `pairing.onCode` callbacks.
+Errors still reject operations and connection state events still fire.
+
+Durable conversations are opt-in and the path is chosen by the user:
+
+```ts
+import { SqliteConversationStore } from 'yabai'
+
+const store = await SqliteConversationStore.open({
+    path: './data/my-conversations.sqlite',
+    createDirectory: true,
+})
+app.useConversationStore(store, 'my-bot')
+await app.run()
+// After await app.stop(), call store.close() on final shutdown.
+```
+
+Without an explicitly configured store, conversations use memory.

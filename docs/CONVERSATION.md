@@ -56,13 +56,18 @@ Live `ask()` continuations are still ephemeral. For persistence, use explicit st
 ```ts
 import { SqliteConversationStore } from 'yabai'
 
-const store = await SqliteConversationStore.open('registration.db')
+const store = await SqliteConversationStore.open({
+    path: process.env.CONVERSATION_DB ?? './data/registration.sqlite',
+    createDirectory: true,
+})
 app.useConversationStore(store, 'my-bot')
 // Register the application commands before run().
 // After awaited app.stop(), call store.close().
 ```
 
 Within a command, `conversation.workflow('registration:v1')` binds the store to the original inbound chat, sender and message ID, not fields modified by handlers. `read()` returns a snapshot or null; `advance(snapshot?.revision ?? null, { step, data }, options)` atomically compares the expected revision and commits serializable JSON state. A null next state completes a workflow. Results are `applied`, `conflict` or `duplicate`; handle each explicitly. Optional `authorize` must return literal true before committing. External side effects and store writes are not a single transaction.
+
+The caller selects the exact database filename and directory; no `conversation.db` is created automatically. Relative paths resolve from the process working directory. `createDirectory: true` creates missing parents; omit it to require an existing directory. The original `open(path, capacity?)` form remains available.
 
 Memory storage is the default; SQLite uses the real Node `node:sqlite` module (requires a Node version providing it). The caller owns the database connection. Both stores default to a capacity of 1,024 records including completion receipts; replay history retains the last 64 successful transition IDs per key until expiry. Default transition TTL is 15 minutes. Data is bounded to 64 KiB per state and must be plain JSON. SQLite uses synchronous transactions and can block the event loop; benchmark contention before deployment. Neither store provides unlimited replay protection or exactly-once external delivery. Protect database files and select an appropriate retention policy.
 

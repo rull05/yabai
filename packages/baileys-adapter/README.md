@@ -10,6 +10,7 @@ import { useMultiFileAuthState } from 'baileys'
 const auth = await useMultiFileAuthState('auth_info')
 const transport = createTransport({
     auth,
+    onQr: qr => { /* render QR privately */ },
 })
 const app = new Yabai({ transport }).usePrefix('!')
     .command('ping', c => c.action('pong'))
@@ -18,7 +19,7 @@ await app.run()
 
 The public factory is `createTransport(options)` with the exported `TransportOptions` type. Its options are Baileys-specific; all native adapter packages should follow this naming convention.
 
-The adapter discovers the authenticated account identity before accepting events and rejects account changes during reconnect. Pairing is configured in adapter options (`pairing: { number, onCode }`); credentials belong to the adapter. Call `await app.stop()` during shutdown.
+The adapter discovers the authenticated account identity before accepting events and rejects account changes during reconnect. Pairing is configured in adapter options (`pairing: { number, onCode }`); the caller chooses the authentication state. The adapter and its native socket default to a silent logger; pass `logger: pino({ level: 'info' })` explicitly to enable logging. QR and pairing codes are delivered only through `onQr` / `pairing.onCode`, never printed automatically. Use an explicit callback for a fresh session. Core logging is independent and can be enabled with `app.useLogger(logger)`. Call `await app.stop()` during shutdown.
 
 From the repository root, build Yabai, install adapter dependencies (`npm ci`), then run `npm run build:adapter-baileys`. Pack core and adapter separately and install their tarballs together. The adapter is not published by this patch. Optional native auth stores are available from `./auth/mongodb` and `./auth/postgres`.
 

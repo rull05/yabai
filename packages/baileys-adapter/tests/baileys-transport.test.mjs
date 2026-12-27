@@ -273,3 +273,14 @@ test('uncached embedded quotes are exposed through the public Yabai command cont
         assert.equal(f.downloads[0].raw.key.id, 'old-photo')
     } finally { await f.app.stop() }
 })
+
+
+test('Baileys defaults to a silent native logger and accepts an explicit logger', async () => {
+    const quiet = fixture()
+    const first = await start(quiet)
+    try { assert.equal(first.logger.level, 'silent') } finally { await quiet.app.stop() }
+    const logger = { level: 'debug', child() { return this }, trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {} }
+    const custom = fixture({ logger })
+    const second = await start(custom)
+    try { assert.equal(second.logger, logger) } finally { await custom.app.stop() }
+})

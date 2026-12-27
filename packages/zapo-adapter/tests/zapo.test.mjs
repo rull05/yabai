@@ -8,8 +8,9 @@ import { inspectTransport, TransportError } from 'yabai/transport'
 
 // Exercise the public factory with an isolated native constructor fixture.
 const fakeSdk = 'data:text/javascript,' + encodeURIComponent(`export class WaClient {
-    constructor({ store, sessionId }) {
+    constructor({ store, sessionId }, logger) {
         store.created.push(sessionId)
+        store.loggers.push(logger)
         return store.fixtureClient
     }
 }`)
@@ -20,7 +21,7 @@ await import(fakeSdk)
 
 class Client extends EventEmitter {
     store = {
-        fixtureClient: this, created: [], destroyed: 0,
+        fixtureClient: this, created: [], loggers: [], destroyed: 0,
         session() {}, async destroyCaches() {}, async destroy() { this.destroyed++ },
     }
     credentials = { meJid: '9:2@s.whatsapp.net', meLid: '99@lid' }
@@ -227,4 +228,25 @@ test('stop immediately during lazy SDK load releases the caller session without 
     assert.deepEqual(client.store.created, [])
     await adapter.start(ingress); await adapter.stop()
     assert.deepEqual(client.store.created, ['yabai'])
+})
+
+
+test('Zapo native logger is silent by default and explicit loggers are passed unchanged', async t => {
+    const quiet = fixture()
+    const spies = ['debug', 'info', 'warn', 'error', 'log'].map(method => t.mock.method(console, method, () => {}))
+    await quiet.adapter.start(quiet.ingress)
+    try {
+        const logger = quiet.client.store.loggers[0]
+        assert.equal(logger.level, 'error')
+        for (const level of ['trace', 'debug', 'info', 'warn', 'error']) {
+            logger[level]('fixture')
+            logger.child({ scope: 'test' }, { level: 'trace' })[level]('fixture')
+        }
+        for (const spy of spies) assert.equal(spy.mock.callCount(), 0)
+    } finally { await quiet.adapter.stop() }
+    const calls = []
+    const logger = { level: 'info', child() { return this }, trace() {}, debug() {}, info() {}, warn() {}, error(...args) { calls.push(args) } }
+    const custom = fixture(new Client(), { logger })
+    await custom.adapter.start(custom.ingress)
+    try { assert.equal(custom.client.store.loggers[0], logger) } finally { await custom.adapter.stop() }
 })

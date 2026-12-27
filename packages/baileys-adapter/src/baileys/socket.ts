@@ -1,7 +1,6 @@
 import type { Boom } from '@hapi/boom'
 import makeWASocket, { DisconnectReason, isJidGroup, type BinaryNode, type AuthenticationState, type WASocket } from 'baileys'
 import type { TransportPairingOptions } from 'yabai/transport'
-import { generate } from '../utils/qrcode-terminal.js'
 
 export type NativeAuthState = { state: AuthenticationState; saveCreds(): Promise<void>; removeCreds?: () => Promise<void> }
 export type NativeConnection = { connection: WASocket | null; connect(callback?: (socket: WASocket) => void): Promise<void>; disconnect(error?: Error): Promise<void> }
@@ -88,7 +87,7 @@ export function buildSocketConnection(options: SocketOptions, createSocket: type
         const conn = createSocket({
           ...config,
           autoConnect: true,
-          ...(pairing !== undefined ? { printQRInTerminal: false } : {}),
+          printQRInTerminal: false,
           auth: { creds: state.creds, keys: state.keys },
         })
         nativeSockets.add(conn)
@@ -154,11 +153,9 @@ export function buildSocketConnection(options: SocketOptions, createSocket: type
                     throw err
                   }
                   if (!active()) return
-                  if (onCode) onCode.call(pairing, code)
-                  else console.log('Pairing code:', code)
+                  onCode?.call(pairing, code)
                 } else {
-                  if (options.onQr) options.onQr(update.qr)
-                  else generate(update.qr, { small: true })
+                  options.onQr?.(update.qr)
                 }
               }
             } catch (err) {

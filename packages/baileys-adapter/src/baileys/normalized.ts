@@ -9,9 +9,11 @@ import type { TransportDelivery, TransportMessageTarget, TransportAdapter, Trans
 
 export interface TransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
+    /** Native Baileys logger. Silent unless explicitly supplied. */
+    readonly logger?: NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
     readonly startupTimeout?: number
     readonly pairing?: NativePairingOptions
-    /** Override QR rendering; pairing-code mode does not emit QR. */
+    /** Explicit QR callback; pairing-code mode does not emit QR. */
     readonly onQr?: (qr: string) => void
 }
 
@@ -124,7 +126,7 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
     }
     const timeout = options.startupTimeout ?? 120_000
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid Baileys startup timeout')
-    const logger = pino()
+    const logger = options.logger ?? pino({ level: 'silent' })
     let ingress: TransportIngress | undefined
     let latest: WASocket | undefined
     let ready: WASocket | undefined

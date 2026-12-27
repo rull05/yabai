@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 
 import { fileTypeFromBuffer } from 'file-type'
+import type { Logger } from '../types/index.js'
 
 const execAsync = promisify(exec)
 
@@ -139,13 +140,13 @@ export class MediaConverter {
   /**
    * Cleans up temporary files
    */
-  private static cleanupFiles(...paths: string[]): void {
+  private static cleanupFiles(paths: readonly string[], logger?: Pick<Logger, 'warn'>): void {
     for (const path of paths) {
       if (existsSync(path)) {
         try {
           unlinkSync(path)
         } catch (error) {
-          console.warn(`Failed to delete temp file ${path}:`, error)
+          logger?.warn({ err: error, path }, 'Failed to delete temporary media file')
         }
       }
     }
@@ -174,7 +175,7 @@ export class MediaConverter {
     input: Buffer | string,
     args: readonly string[],
     outputFormat: string,
-    options: { cleanup?: boolean } = { cleanup: true },
+    options: { cleanup?: boolean; logger?: Pick<Logger, 'debug' | 'warn'> } = { cleanup: true },
   ): Promise<Buffer> {
     const { default: ffmpeg } = await import('fluent-ffmpeg').catch(error => {
       if (error?.code === 'ERR_MODULE_NOT_FOUND') {
@@ -198,7 +199,7 @@ export class MediaConverter {
           .addOutputOptions([...args])
           .format(outputFormat)
           .on('start', (commandLine) => {
-            console.debug(`FFmpeg command: ${commandLine}`)
+            options.logger?.debug({ commandLine }, 'FFmpeg command')
           })
           .on('end', async () => {
             if (!existsSync(tempPath)) {
@@ -223,7 +224,7 @@ export class MediaConverter {
       })
     } finally {
       if (options.cleanup) {
-        this.cleanupFiles(tempPath, inputTempPath)
+        this.cleanupFiles([tempPath, inputTempPath], options.logger)
       }
     }
   }
@@ -343,7 +344,7 @@ export class MediaConverter {
     } catch (error) {
       throw new Error(`WebP to video conversion failed: ${error}`)
     } finally {
-      this.cleanupFiles(inputFile, gifFile, outputFile)
+      this.cleanupFiles([inputFile, gifFile, outputFile])
     }
   }
 

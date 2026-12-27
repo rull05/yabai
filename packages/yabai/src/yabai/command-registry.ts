@@ -22,7 +22,9 @@ export class CommandRegistry {
   #filepathToNames = new Map<string, Set<string>>()
   #revision = 0
 
-  constructor(private readonly logger: Logger) {}
+  constructor(private logger: Logger) {}
+
+  setLogger(logger: Logger): void { this.logger = logger }
 
   register(cmd: AnyCommand, filepath?: string): void {
     if (!cmd.meta.name) throw new Error('Command must have a name')

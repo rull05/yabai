@@ -1,12 +1,12 @@
 {
   "name": "@yabaijs/zapo-adapter",
-  "version": "2.0.0-alpha.6",
+  "version": "2.0.0-alpha.6.1",
   "description": "Normalized Zapo transport for Yabai applications",
   "type": "module",
   "license": "MIT",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist", "README.md"],
-  "peerDependencies": { "yabai": "2.0.0-alpha.6", "zapo-js": "1.14.0" },
+  "peerDependencies": { "yabai": "2.0.0-alpha.6.1", "zapo-js": "1.14.0" },
   "peerDependenciesMeta": { "zapo-js": { "optional": true } },
   "scripts": {
     "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
