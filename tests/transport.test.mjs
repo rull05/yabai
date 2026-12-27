@@ -382,3 +382,31 @@ test('core discovers identity only after start, and invalid identity rolls start
     assert.equal(app.connection.connection, null)
     assert.equal(stops, 2)
 })
+
+test('SDK state tracks reconnect, rejects stale operations, and expires stopped ingress', async () => {
+    let complete
+    const f = fixture({ async sendText() { return new Promise(resolve => { complete = resolve }) } })
+    const states = []
+    f.app.on('transport.state', status => { states.push(status.state); assert.ok(Object.isFrozen(status)) })
+    assert.equal(f.app.transportStatus.state, 'idle')
+    assert.equal(f.app.supports('text'), true)
+    assert.equal(f.app.supports('mediaSend'), false)
+    assert.equal(f.app.requireCapabilities(['text']), f.app)
+    assert.throws(() => f.app.requireCapabilities(['mediaSend']), TransportUnsupportedError)
+    await f.app.run()
+    const ingress = f.ingress, connection = f.app.connection.connection
+    const old = connection.sendMessage(alice.id, { text: 'old' })
+    const rejected = assert.rejects(old, { code: 'NOT_READY' })
+    ingress.connectionState({ state: 'reconnecting' })
+    assert.equal(f.app.transportStatus.state, 'reconnecting')
+    await assert.rejects(connection.sendMessage(alice.id, { text: 'offline' }), { code: 'NOT_READY' })
+    ingress.connectionState({ state: 'ready' })
+    complete({ id: 'old' }); await rejected
+    ingress.connectionState({ state: 'failed', code: 'CONNECTION_LOST' })
+    ingress.connectionState({ state: 'ready' })
+    assert.deepEqual(f.app.transportStatus, { state: 'failed', code: 'CONNECTION_LOST' })
+    await f.app.stop()
+    ingress.connectionState({ state: 'reconnecting' })
+    assert.deepEqual(states, ['connecting', 'ready', 'reconnecting', 'ready', 'failed', 'stopping', 'stopped'])
+    assert.equal(f.app.transportStatus.state, 'stopped')
+})

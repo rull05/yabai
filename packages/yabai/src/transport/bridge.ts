@@ -5,7 +5,7 @@ import type { MessageEnvelope, RuntimeConnection, RuntimeConnectionLifecycle, Gr
 import type { Yabai } from '../yabai/yabai.js'
 import { conversations } from '../conversation.js'
 import { watchBatch } from './batch.js'
-import { TransportUnsupportedError, type TransportAdapter, type TransportIdentity, type TransportMessage, type TransportReaction, type TransportGroup, type TransportInfo, type TransportCapability, type TransportIngress, type TransportParticipantAction, type TransportGroupSetting,
+import { TransportUnsupportedError, TransportError, inspectTransport, type TransportStatus, type TransportSessionUpdate, type TransportAdapter, type TransportIdentity, type TransportMessage, type TransportReaction, type TransportGroup, type TransportInfo, type TransportIngress, type TransportParticipantAction, type TransportGroupSetting,
     type TransportInteractive, type TransportMedia, type TransportMediaKind, type TransportMutation,
     type TransportDelivery, type TransportMessageTarget, type TransportSelection,
 } from './contract.js'
@@ -104,28 +104,27 @@ function groupWire(value: TransportGroup, expected: string): GroupMetadata {
     })
     return { id: expected, subject: value.subject, announce: value.announce, participants }
 }
-export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAdapter, invalidate: (jid?: string) => void): { connection: RuntimeConnectionLifecycle; info: TransportInfo } {
-    if (!adapter || typeof adapter.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(adapter.name) || typeof adapter.start !== 'function' || typeof adapter.stop !== 'function' || typeof adapter.sendText !== 'function') throw new TypeError('Invalid transport adapter')
+export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAdapter, invalidate: (jid?: string) => void): { connection: RuntimeConnectionLifecycle; info: TransportInfo; readonly status: TransportStatus } {
+    const info = inspectTransport(adapter)
     let account: TransportIdentity | undefined
     function getBot(): TransportIdentity {
         if (!account) throw new Error('Transport identity is not available before startup')
         return account
     }
-    const caps: TransportCapability[] = ['text']
-    for (const [method, capability] of [
-        ['groupMetadata', 'groupMetadata'], ['groupParticipantsUpdate', 'groupParticipants'],
-        ['groupSettingUpdate', 'groupSettings'], ['groupInviteCode', 'groupInvite'],
-        ['sendMedia', 'mediaSend'], ['downloadMedia', 'mediaDownload'],
-        ['sendInteractive', 'interactiveSend'], ['mutateMessage', 'messageMutation'], ['forwardMessage', 'forward'],
-    ] as const) {
-        if (adapter[method] !== undefined && typeof adapter[method] !== 'function') throw new TypeError('Invalid transport capability')
-        if (adapter[method]) caps.push(capability)
+    let status: TransportStatus = Object.freeze({ state: 'idle' })
+    function publish(next: TransportStatus): void {
+        if (status.state === next.state && status.code === next.code) return
+        status = Object.freeze({ ...next })
+        try { app.emit('transport.state', status) }
+        catch (err) { app.logger.error({ err }, 'Transport state listener failed') }
     }
-    const info = Object.freeze({ name: adapter.name, capabilities: Object.freeze(caps) })
-    let epoch = 0, pending: Promise<void> | undefined, stopping: Promise<void> | undefined
+    function assertReady(): void {
+        if (!started || status.state !== 'ready') throw new TransportError('NOT_READY', 'Transport is not connected')
+    }
+    let epoch = 0, revision = 0, pending: Promise<void> | undefined, stopping: Promise<void> | undefined
     let started = false, failedStop = false
     function assertGeneration(generation: number): void {
-        if (!started || generation !== epoch) throw new Error('Transport changed during operation')
+        if (!started || status.state !== 'ready' || generation !== revision) throw new TransportError('NOT_READY', 'Transport changed during operation')
     }
 
     function wire(input: TransportMessage, generation: number, sentMedia?: Pick<TransportMedia, 'kind' | 'mimetype'>): MessageEnvelope {
@@ -174,7 +173,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             ...(attached && adapter.downloadMedia ? { async download(mode) {
                 assertGeneration(generation)
                 const result = await adapter.downloadMedia!({ chatId: chat, messageId: id, media: attached, mode })
-                if (!started || generation !== epoch) {
+                if (!started || status.state !== 'ready' || generation !== revision) {
                     if (result instanceof Readable) result.destroy()
                     assertGeneration(generation)
                 }
@@ -204,7 +203,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             } else throw new TypeError('Invalid transport pin request')
         } else throw new TransportUnsupportedError('message mutation payload')
         if (!adapter.mutateMessage) throw new TransportUnsupportedError(mutation.kind)
-        const generation = epoch
+        const generation = revision
         const receipt = await adapter.mutateMessage(mutation)
         assertGeneration(generation)
         return wire({ id: receipt.id, chatId: jid, sender: getBot(), text: mutation.kind === 'edit' ? mutation.text : '', fromMe: true }, generation)
@@ -213,7 +212,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
         get user() { const bot = getBot(); return { id: bot.phone ?? bot.id, lid: bot.id } },
         get logger() { return app.logger },
         async sendMessage(jid: string, content: MessageContent, opts?: MessageSendOptions) {
-            if (!started) throw new Error('Transport is not connected')
+            assertReady()
             chatId(jid)
             if (!content || typeof content !== 'object') throw new TypeError('Invalid transport response')
             if (opts && !onlyFields(opts, ['quoted', 'to'])) throw new TransportUnsupportedError('native send options')
@@ -223,7 +222,7 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             const mentioned = mentions(content.mentions)
             const delivery: TransportDelivery = { chatId: jid,
                 ...(quoted ? { quoteId: messageId(quoted.id!) } : {}), ...(mentioned?.length ? { mentions: mentioned } : {}) }
-            const generation = epoch
+            const generation = revision
             const sent = (id: string, text: string, attached?: TransportMedia, snapshot?: Pick<TransportMedia, 'kind' | 'mimetype'>) => {
                 assertGeneration(generation)
                 return wire({ id, chatId: jid, sender: getBot(), text, fromMe: true, media: attached }, generation, snapshot)
@@ -249,38 +248,38 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             return sent(receipt.id, caption ?? '', attached, { kind, mimetype })
         },
         async groupMetadata(jid: string) {
-            if (!started) throw new Error('Transport is not connected')
+            assertReady()
             if (!adapter.groupMetadata) throw new TransportUnsupportedError('groupMetadata')
-            const generation = epoch
+            const generation = revision
             const snapshot = await adapter.groupMetadata(groupId(jid))
             assertGeneration(generation)
             return groupWire(snapshot, jid)
         },
         async groupParticipantsUpdate(jid: string, ids: string[], action: TransportParticipantAction) {
-            if (!started) throw new Error('Transport is not connected')
+            assertReady()
             if (!adapter.groupParticipantsUpdate) throw new TransportUnsupportedError('groupParticipantsUpdate')
             if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !user.test(id)) || !['add','remove','promote','demote'].includes(action)) throw new TypeError('Invalid transport participant update')
-            const generation = epoch
+            const generation = revision
             try {
                 await adapter.groupParticipantsUpdate(groupId(jid), [...ids], action)
                 assertGeneration(generation)
                 return []
-            } finally { if (generation === epoch) invalidate(jid) }
+            } finally { if (generation === revision) invalidate(jid) }
         },
         async groupSettingUpdate(jid: string, setting: TransportGroupSetting) {
-            if (!started) throw new Error('Transport is not connected')
+            assertReady()
             if (!adapter.groupSettingUpdate) throw new TransportUnsupportedError('groupSettingUpdate')
             if (!['announcement','not_announcement','locked','unlocked'].includes(setting)) throw new TypeError('Invalid transport group setting')
-            const generation = epoch
+            const generation = revision
             try {
                 await adapter.groupSettingUpdate(groupId(jid), setting)
                 assertGeneration(generation)
-            } finally { if (generation === epoch) invalidate(jid) }
+            } finally { if (generation === revision) invalidate(jid) }
         },
         async groupInviteCode(jid: string) {
-            if (!started) throw new Error('Transport is not connected')
+            assertReady()
             if (!adapter.groupInviteCode) throw new TransportUnsupportedError('groupInviteCode')
-            const generation = epoch
+            const generation = revision
             const code = await adapter.groupInviteCode(groupId(jid))
             assertGeneration(generation)
             if (code !== undefined && (typeof code !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(code))) throw new TypeError('Invalid transport group invite code')
@@ -294,30 +293,42 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             if (pending) return pending
             if (started) return
             const token = ++epoch
+            ++revision
             invalidate()
-            const active = () => started && token === epoch
+            const active = () => started && status.state === 'ready' && token === epoch
             const ingress: TransportIngress = Object.freeze({
+                connectionState(update: TransportSessionUpdate) {
+                    if (!started || token !== epoch || status.state === 'failed') return
+                    if (update.state === 'reconnecting' && status.state === 'ready') {
+                        ++revision; invalidate(); publish({ state: 'reconnecting' })
+                    } else if (update.state === 'ready' && status.state === 'reconnecting') {
+                        invalidate(); publish({ state: 'ready' })
+                    } else if (update.state === 'failed' && ['AUTHENTICATION', 'ACCOUNT_CHANGED', 'CONNECTION_LOST'].includes(update.code)) {
+                        ++revision; invalidate(); publish({ state: 'failed', code: update.code })
+                    }
+                },
                 async receive(message: TransportMessage) {
                     if (!active()) return
-                    await app.handle(wire(message, token), facade)
+                    await app.handle(wire(message, revision), facade)
                 },
                 async receiveBatch(messages: readonly TransportMessage[]) {
                     if (!active()) return
                     app.checkIngressBatch(messages.length)
-                    const batch = messages.map(message => wire(message, token))
+                    const generation = revision
+                    const batch = messages.map(message => wire(message, generation))
                     const consumed = new Set<number>()
                     let index = 0
                     const scan = () => {
-                        if (!active()) return
+                        if (!active() || generation !== revision) return
                         for (let i = index + 1; i < batch.length; i++) if (!consumed.has(i) && conversations(app).deliver(batch[i])) consumed.add(i)
                     }
                     const unwatch = batch.length > 1 ? watchBatch(app, scan) : undefined
-                    try { for (; index < batch.length && active(); index++) if (!consumed.has(index)) await app.handle(batch[index], facade) }
+                    try { for (; index < batch.length && active() && generation === revision; index++) if (!consumed.has(index)) await app.handle(batch[index], facade) }
                     finally { unwatch?.() }
                 },
                 reaction(event: TransportReaction) {
                     if (!active()) return
-                    const raw = wire(event, token)
+                    const raw = wire(event, revision)
                     normalizedContent.set(raw, { type: 'reactionMessage', text: '' })
                     raw.message = { reactionMessage: { key: { remoteJid: event.chatId, id: messageId(event.targetId) }, text: event.text } }
                     conversations(app).deliver(raw)
@@ -336,15 +347,18 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
             const task = Promise.resolve().then(async () => {
                 if (token !== epoch) return
                 try {
+                    publish({ state: 'connecting' })
                     await adapter.start(ingress)
                     if (token !== epoch) return
                     account = identity(adapter.identity)
                     started = true; connection.connection = facade
+                    publish({ state: 'ready' })
                     app.emit('start', facade)
                 } catch (error) {
                     if (token === epoch) {
-                        ++epoch; started = false; account = undefined; connection.connection = null; invalidate()
-                        try { await adapter.stop() } catch (cleanup) { failedStop = true; throw new AggregateError([error, cleanup], 'Transport startup and rollback failed') }
+                        ++epoch; ++revision; started = false; account = undefined; connection.connection = null; invalidate()
+                        try { await adapter.stop() } catch (cleanup) { failedStop = true; publish({ state: 'failed', code: 'CLEANUP_FAILED' }); throw new AggregateError([error, cleanup], 'Transport startup and rollback failed') }
+                        publish({ state: 'failed', code: error instanceof TransportError ? error.code : 'STARTUP_FAILED' })
                     }
                     throw error
                 }
@@ -358,19 +372,20 @@ export function createTransportBridge(app: Yabai<any, any>, adapter: TransportAd
         async disconnect(error) {
             if (stopping) return stopping
             if (!pending && !started && !failedStop) return
-            ++epoch
+            ++epoch; ++revision
             const previous = pending, wasStarted = started
             // Invalidate ingress now; keep outgoing calls available until normal app drain has completed.
             started = false; account = undefined; connection.connection = null
             const task = Promise.resolve().then(async () => {
+                publish({ state: 'stopping' })
                 try { await previous } catch { /* connect reports its own error */ }
-                try { await adapter.stop(error); failedStop = false }
-                catch (err) { failedStop = true; throw err }
+                try { await adapter.stop(error); failedStop = false; publish({ state: 'stopped' }) }
+                catch (err) { failedStop = true; publish({ state: 'failed', code: 'CLEANUP_FAILED' }); throw err }
                 finally { invalidate(); if (wasStarted) app.emit('stop', undefined) }
             })
             stopping = task
             try { await task } finally { if (stopping === task) stopping = undefined }
         },
     }
-    return { connection, info }
+    return { connection, info, get status() { return status } }
 }

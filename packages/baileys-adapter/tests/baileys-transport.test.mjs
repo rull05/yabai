@@ -11,7 +11,7 @@ import { Command, Yabai } from 'yabai'
 const bot = { id: '9@lid', phone: '900@s.whatsapp.net' }
 const alice = { id: '1@lid', phone: '100@s.whatsapp.net' }
 const group = '123@g.us'
-function fixture(options = {}) {
+function fixture({ mapping, ...options } = {}) {
     const sockets = [], sent = [], ops = [], downloads = []
     let removed = 0, saves = 0, role = 'admin', operationStatus = '200'
     const auth = { state: { creds: {}, keys: {} }, async saveCreds() { saves++ }, async removeCreds() { removed++ } }
@@ -19,6 +19,7 @@ function fixture(options = {}) {
         const socket = {
             ev: new EventEmitter(), ws: new EventEmitter(), logger,
             user: { id: '900:4@s.whatsapp.net', lid: bot.id },
+            ...(mapping ? { signalRepository: { lidMapping: mapping } } : {}),
             end() { socket.ended = true },
             async sendMessage(jid, message, opts) {
                 sent.push({ jid, message, quote: opts?.quoted })
@@ -103,16 +104,19 @@ test('normalized Baileys reconnect clears cached permissions and ignores the rep
         assert.equal(f.sent.length, 1)
         f.setRole(null)
         first.ev.emit('connection.update', { connection: 'close' })
+        assert.equal(f.app.transportStatus.state, 'reconnecting')
         for (let i = 0; i < 100 && f.sockets.length === 1; i++) await delay(20)
         const next = f.sockets[1]
         assert.ok(next, 'Baileys should reconnect after a transient close')
         next.ev.emit('connection.update', { connection: 'open' })
+        assert.equal(f.app.transportStatus.state, 'ready')
         await receive(first, msg('stale', '!admin', group))
         await receive(next, msg('after', '!admin', group))
         assert.equal(f.sent.length, 1)
         next.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: DisconnectReason.loggedOut } } } })
         await tick()
         assert.equal(f.removed, 1)
+        assert.deepEqual(f.app.transportStatus, { state: 'failed', code: 'AUTHENTICATION' })
         await assert.rejects(f.adapter.sendText({ chatId: alice.phone, text: 'offline' }), /not connected/)
     } finally { await f.app.stop() }
 })
@@ -226,5 +230,24 @@ test('reconnect cannot silently switch the authenticated account', async () => {
         assert.equal(next.ended, true)
         assert.deepEqual(f.adapter.identity, bot)
         await assert.rejects(f.adapter.sendText({ chatId: alice.phone, text: 'offline' }), /not connected/)
+    } finally { await f.app.stop() }
+})
+
+
+test('inbound native sender aliases are enriched without rewriting the original group message key', async () => {
+    const f = fixture({ mapping: { async getLIDForPN(id) { return id === alice.phone ? alice.id : undefined } } })
+    const seen = []
+    f.app.command('identity', c => c.action(({ sender }) => {
+        seen.push([sender.id, sender.jid, sender.lid, sender.pn])
+    }))
+    const socket = await start(f)
+    try {
+        const incoming = msg('missing-alias', '!identity', group)
+        incoming.key.participant = alice.phone
+        delete incoming.key.participantAlt
+        await receive(socket, incoming)
+        assert.deepEqual(seen, [[alice.id, alice.phone, alice.id, '100']])
+        await f.adapter.mutateMessage({ chatId: group, messageId: 'missing-alias', participantId: alice.id, fromMe: false, kind: 'reaction', text: '👍' })
+        assert.deepEqual(f.sent.at(-1).message.react.key, incoming.key)
     } finally { await f.app.stop() }
 })

@@ -14,10 +14,11 @@ const message = (id, text, chatId = user.id) => ({ id, text, chatId, sender: use
 export function testTransportConformance(name, fixture) {
     test(`${name}: round-trips text, quotes and mentions through reconnect`, async () => {
         const harness = fixture()
-        const app = new Yabai({ transport: harness.adapter }).prism().compile().usePrefix('!')
+        const app = new Yabai({ transport: harness.adapter }).requireCapabilities(['text']).prism().compile().usePrefix('!')
             .register(new Command().name('ping').action('hello @100'))
         for (const id of ['first', 'after-restart']) {
             await app.run()
+            assert.equal(app.transportStatus.state, 'ready')
             try {
                 await harness.receive(message(id, '!ping'))
                 const [delivery, ...extra] = harness.drainOutbox()
@@ -32,6 +33,7 @@ export function testTransportConformance(name, fixture) {
                 assert.deepEqual(harness.drainOutbox(), [])
             } finally {
                 await app.stop()
+                assert.equal(app.transportStatus.state, 'stopped')
                 await app.stop()
             }
         }

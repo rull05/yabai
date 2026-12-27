@@ -97,7 +97,27 @@ export interface TransportMediaReceipt extends TransportReceipt {
 }
 export type TransportParticipantAction = 'add' | 'remove' | 'promote' | 'demote'
 export type TransportGroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unlocked'
+/** Pairing configuration shared by phone-code adapters. Native auth storage stays adapter-owned. */
+export interface TransportPairingOptions {
+    readonly number: string
+    readonly onCode?: (code: string) => void
+}
+export type TransportConnectionState = 'idle' | 'connecting' | 'ready' | 'reconnecting' | 'failed' | 'stopping' | 'stopped'
+export type TransportFailureCode = 'NOT_READY' | 'STARTUP_TIMEOUT' | 'AUTHENTICATION' | 'ACCOUNT_CHANGED' | 'CONNECTION_LOST' | 'CLEANUP_FAILED' | 'STARTUP_FAILED'
+export class TransportError extends Error {
+    constructor(readonly code: TransportFailureCode, message: string, options?: ErrorOptions) {
+        super(message, options)
+        this.name = 'TransportError'
+    }
+}
+export type TransportStatus = Readonly<{ state: TransportConnectionState; code?: TransportFailureCode }>
+/** Reports within an already-started session. Startup and stop transitions are core-owned. */
+export type TransportSessionUpdate =
+    | { readonly state: 'reconnecting' | 'ready' }
+    | { readonly state: 'failed'; readonly code: 'AUTHENTICATION' | 'ACCOUNT_CHANGED' | 'CONNECTION_LOST' }
 export interface TransportIngress {
+    /** Report native connection transitions; never include credentials or raw native errors. */
+    connectionState?(update: TransportSessionUpdate): void
     receive(message: TransportMessage): Promise<void>
     receiveBatch(messages: readonly TransportMessage[]): Promise<void>
     reaction(reaction: TransportReaction): void
@@ -127,6 +147,24 @@ export interface TransportAdapter {
     groupInviteCode?(chatId: string): Promise<string | undefined>
 }
 export type TransportCapability = 'text' | 'mediaSend' | 'mediaDownload' | 'interactiveSend' | 'messageMutation' | 'forward' | 'groupMetadata' | 'groupParticipants' | 'groupSettings' | 'groupInvite'
+/** Inspect only public operations; optional methods advertise capabilities. */
+export function inspectTransport(adapter: TransportAdapter): TransportInfo {
+    if (!adapter || typeof adapter.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(adapter.name) || typeof adapter.start !== 'function' || typeof adapter.stop !== 'function' || typeof adapter.sendText !== 'function') throw new TypeError('Invalid transport adapter')
+    const capabilities: TransportCapability[] = ['text']
+    for (const [method, capability] of [
+        ['groupMetadata', 'groupMetadata'], ['groupParticipantsUpdate', 'groupParticipants'],
+        ['groupSettingUpdate', 'groupSettings'], ['groupInviteCode', 'groupInvite'],
+        ['sendMedia', 'mediaSend'], ['downloadMedia', 'mediaDownload'],
+        ['sendInteractive', 'interactiveSend'], ['mutateMessage', 'messageMutation'], ['forwardMessage', 'forward'],
+    ] as const) {
+        if (adapter[method] !== undefined && typeof adapter[method] !== 'function') throw new TypeError('Invalid transport capability')
+        if (adapter[method]) capabilities.push(capability)
+    }
+    return Object.freeze({ name: adapter.name, capabilities: Object.freeze(capabilities) })
+}
+export function requireTransportCapabilities(info: TransportInfo, required: readonly TransportCapability[]): void {
+    for (const capability of required) if (!info.capabilities.includes(capability)) throw new TransportUnsupportedError(capability)
+}
 export type TransportInfo = Readonly<{ name: string; capabilities: readonly TransportCapability[] }>
 export class TransportUnsupportedError extends Error {
     constructor(readonly operation: string) {

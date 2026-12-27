@@ -32,7 +32,7 @@ import { Command } from '../command/command.js'
 import type { ContextMode } from '../command/prism.js'
 import type { ExecutionMode } from '../command/compiler.js'
 import { createTransportBridge } from '../transport/bridge.js'
-import { type TransportAdapter, type TransportInfo } from '../transport/contract.js'
+import { requireTransportCapabilities, type TransportAdapter, type TransportInfo, type TransportStatus, type TransportCapability } from '../transport/contract.js'
 import { EMPTY_STRING } from '../constants.js'
 import { YabaiMessage, prepareGroupContext, readMessageEnvelope } from '../message/message.js'
 
@@ -58,13 +58,24 @@ export class Yabai<S extends SingletonBase = EmptySingleton, M extends MacroRegi
   public config: YabaiConfig
   public logger: Logger
   public caches: YabaiCache
-  #transport?: { connection: RuntimeConnectionLifecycle; info: TransportInfo }
+  #transport?: { connection: RuntimeConnectionLifecycle; info: TransportInfo; readonly status: TransportStatus }
   #pluginName?: string
 
   /** Only a root application owns a connection. */
   get hasTransport(): boolean { return this.#transport !== undefined }
   get connection(): RuntimeConnectionLifecycle { return this.requireTransport().connection }
   get transportInfo(): TransportInfo | undefined { return this.#transport?.info }
+
+  get transportStatus(): TransportStatus | undefined { return this.#transport?.status }
+
+  supports(capability: TransportCapability): boolean {
+    return this.requireTransport().info.capabilities.includes(capability)
+  }
+
+  requireCapabilities(required: readonly TransportCapability[]): this {
+    requireTransportCapabilities(this.requireTransport().info, required)
+    return this
+  }
 
   private requireTransport() {
     if (!this.#transport) throw new PluginError('PLUGIN_STATE', 'Transport-free Yabai is a plugin; configure a transport on the root application')
