@@ -441,6 +441,7 @@ type ResolvePermissions<
   : MetaPerm | P[number]
 
 export type YabaiEventMap = Prettify<{
+  'transport.state': import('../transport/contract.js').TransportStatus
   start: RuntimeConnection
   stop: void
   message: AnyYabaiMessage

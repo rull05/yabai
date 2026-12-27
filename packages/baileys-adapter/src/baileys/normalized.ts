@@ -1,15 +1,18 @@
 import { Readable } from 'node:stream'
 import makeWASocket, { DisconnectReason, downloadMediaMessage, getContentType, proto, type AnyMessageContent, jidNormalizedUser, normalizeMessageContent, type WAMessage, type WAMessageKey, type WASocket } from 'baileys'
 import pino from 'pino'
+import { createIdentityResolver } from './identity-resolution.js'
 import { mediaContent, nativeMedia } from './normalized-media.js'
 import { buildSocketConnection, type NativeAuthState, type NativePairingOptions } from './socket.js'
-import { TransportUnsupportedError } from 'yabai/transport'
+import { TransportError, TransportUnsupportedError } from 'yabai/transport'
 import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from 'yabai/transport'
 
 export interface TransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
     readonly startupTimeout?: number
     readonly pairing?: NativePairingOptions
+    /** Override QR rendering; pairing-code mode does not emit QR. */
+    readonly onQr?: (qr: string) => void
 }
 
 const user = /^\d+@(lid|s\.whatsapp\.net)$/
@@ -82,15 +85,15 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
     let latest: WASocket | undefined
     let ready: WASocket | undefined
     let rejectStartup: ((error: Error) => void) | undefined
-    const messages = new Map<string, { raw: WAMessage; mediaId?: string }>()
+    const messages = new Map<string, { raw: WAMessage; mediaId?: string; sender?: TransportIdentity }>()
     let mediaSequence = 0
     const messageKey = (chatId: string, id: string) => JSON.stringify([chatId, id])
-    function remember(chatId: string, id: string, raw: WAMessage, hasMedia = false): string | undefined {
+    function remember(chatId: string, id: string, raw: WAMessage, hasMedia = false, sender?: TransportIdentity): string | undefined {
         const key = messageKey(chatId, id)
         // Repeated upserts for the same message keep a valid reference. Eviction or
         // reconnect invalidates it, even if the backend later reuses the message ID.
         const mediaId = hasMedia ? messages.get(key)?.mediaId ?? `media-${++mediaSequence}` : undefined
-        messages.set(key, { raw, mediaId })
+        messages.set(key, { raw, mediaId, sender })
         if (messages.size > 1024) messages.delete(messages.keys().next().value!)
         return mediaId
     }
@@ -99,9 +102,16 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
         latest = socket
         const receiver = ingress
         const connected = () => active() && ready === socket ? ingress : undefined
+        const resolveIdentity = createIdentityResolver(socket.signalRepository?.lidMapping, canonical)
+        const enrich = async <T extends Pick<TransportMessage, 'sender' | 'fromMe'>>(message: T): Promise<T> =>
+            message.fromMe ? message : { ...message, sender: await resolveIdentity(message.sender) }
         socket.ev.on('connection.update', update => {
             if (latest !== socket || ingress !== receiver || update.connection !== 'close') return
-            if (ready === socket) ready = undefined
+            if (ready === socket) {
+                ready = undefined
+                messages.clear()
+                receiver?.connectionState?.({ state: 'reconnecting' })
+            }
         })
         socket.ev.on('messages.upsert', async event => {
             const receiver = connected()
@@ -111,28 +121,35 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
                 for (const raw of event.messages) {
                     const attachment = nativeMedia(raw)
                     if (attachment) {
-                        const source = sender(raw.key, account())
-                        if (!source) continue
-                        const mediaId = remember(source.chatId, source.id, raw, true)!
+                        const original = sender(raw.key, account())
+                        if (!original) continue
+                        const source = await enrich(original)
+                        if (connected() !== receiver) return
+                        const mediaId = remember(source.chatId, source.id, raw, true, source.sender)!
                         batch.push({ ...source, text: attachment.text, media: { ...attachment.media, id: mediaId } })
                         continue
                     }
-                    const message = normalizeText(raw, account())
-                    if (!message) continue
-                    remember(message.chatId, message.id, raw)
+                    const original = normalizeText(raw, account())
+                    if (!original) continue
+                    const message = await enrich(original)
+                    if (connected() !== receiver) return
+                    remember(message.chatId, message.id, raw, false, message.sender)
                     batch.push(message)
                 }
-                if (batch.length) await receiver.receiveBatch(batch)
+                if (batch.length && connected() === receiver) await receiver.receiveBatch(batch)
             } catch (err) { logger.error({ err }, 'Normalized Baileys message delivery failed') }
         })
-        socket.ev.on('messages.reaction', entries => {
+        socket.ev.on('messages.reaction', async entries => {
             for (const { key, reaction } of entries) {
                 if (!reaction.key || !key?.id || key.remoteJid !== reaction.key.remoteJid) continue
                 const receiver = connected()
                 if (!receiver) continue
                 const source = sender(reaction.key, account())
                 if (!source) continue
-                try { receiver.reaction({ ...source, targetId: key.id, text: reaction.text ?? '' }) }
+                try {
+                    const event = await enrich(source)
+                    if (connected() === receiver) receiver.reaction({ ...event, targetId: key.id, text: reaction.text ?? '' })
+                }
                 catch (err) { logger.error({ err }, 'Normalized Baileys reaction delivery failed') }
             }
         })
@@ -150,15 +167,16 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
     }
 
     const connection = buildSocketConnection({
-        auth: options.auth, pairing: options.pairing, config: { logger }, observeSocket,
+        auth: options.auth, pairing: options.pairing, onQr: options.onQr, config: { logger }, observeSocket,
         onTerminalClose(statusCode) {
             const reason = statusCode === DisconnectReason.loggedOut ? 'account logged out' : 'connection rejected'
-            rejectStartup?.(new Error(`Baileys ${reason} during startup (status ${statusCode})`))
+            rejectStartup?.(new TransportError('AUTHENTICATION', `Baileys ${reason} during startup (status ${statusCode})`))
+            ingress?.connectionState?.({ state: 'failed', code: 'AUTHENTICATION' })
         },
     }, createSocket)
 
     function socket(): WASocket {
-        if (!ready || ready !== connection.connection) throw new Error('Baileys transport is not connected')
+        if (!ready || ready !== connection.connection) throw new TransportError('NOT_READY', 'Baileys transport is not connected')
         return ready
     }
 
@@ -174,11 +192,12 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
     }
 
     function resolveTarget(target: TransportMessageTarget): WAMessage {
-        const raw = messages.get(messageKey(target.chatId, target.messageId))?.raw
+        const entry = messages.get(messageKey(target.chatId, target.messageId))
+        const raw = entry?.raw
         if (!raw) throw new Error('Baileys target message is no longer available')
         const source = sender(raw.key, account())
         if (!source || source.chatId !== target.chatId || source.fromMe !== target.fromMe || (group.test(target.chatId) &&
-            (!target.participantId || (target.participantId !== source.sender.id && target.participantId !== source.sender.phone)))) {
+            (!target.participantId || (target.participantId !== source.sender.id && target.participantId !== source.sender.phone && target.participantId !== entry?.sender?.id && target.participantId !== entry?.sender?.phone)))) {
             throw new Error('Baileys target no longer matches the requested sender')
         }
         return raw
@@ -194,19 +213,20 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
             try {
                 await new Promise<void>((resolve, reject) => {
                     rejectStartup = reject
-                    timer = setTimeout(() => reject(new Error('Baileys transport startup timed out')), timeout)
+                    timer = setTimeout(() => reject(new TransportError('STARTUP_TIMEOUT', 'Baileys transport startup timed out')), timeout)
                     void connection.connect(candidate => {
                         if (ingress !== receiver || ready === candidate) return
                         const discovered = normalizeIdentity(candidate.user?.id, candidate.user?.lid)
                         const ids = new Set([discovered?.id, discovered?.phone])
                         if (!discovered || (bot && (!ids.has(bot.id) || (bot.phone && !ids.has(bot.phone))))) {
-                            const error = new Error(!discovered ? 'Baileys did not report a valid authenticated identity' : 'Baileys account changed during reconnect')
+                            const error = new TransportError(!discovered ? 'AUTHENTICATION' : 'ACCOUNT_CHANGED', !discovered ? 'Baileys did not report a valid authenticated identity' : 'Baileys account changed during reconnect')
                             reject(error)
                             logger.error({ err: error }, 'Baileys account identity validation failed')
                             // Never publish a different account into an active application session.
                             ready = undefined
                             messages.clear()
                             receiver.invalidateGroups?.()
+                            receiver.connectionState?.({ state: 'failed', code: !discovered ? 'AUTHENTICATION' : 'ACCOUNT_CHANGED' })
                             void connection.disconnect().catch(err => logger.error({ err }, 'Baileys disconnect failed'))
                             return
                         }
@@ -214,6 +234,7 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
                         messages.clear()
                         ready = candidate
                         receiver.invalidateGroups?.()
+                        receiver.connectionState?.({ state: 'ready' })
                         resolve()
                     }).catch(reject)
                 })
