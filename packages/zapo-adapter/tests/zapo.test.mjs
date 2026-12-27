@@ -7,7 +7,7 @@ import { createTransport } from '@yabaijs/zapo-adapter'
 import { inspectTransport, TransportError } from 'yabai/transport'
 
 // Exercise the public factory with an isolated native constructor fixture.
-const fakeSdk = 'data:text/javascript,' + encodeURIComponent(`export { createNoopLogger } from ${JSON.stringify(import.meta.resolve('zapo-js'))}; export class WaClient {
+const fakeSdk = 'data:text/javascript,' + encodeURIComponent(`export { createNoopLogger, getContentType, unwrapMessage } from ${JSON.stringify(import.meta.resolve('zapo-js'))}; export class WaClient {
     constructor({ store, sessionId }, logger) {
         store.created.push(sessionId)
         store.loggers.push(logger)
@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(inspectTransport(adapter).capabilities, ['text', 'mediaSend', 'mediaDownload', 'groupMetadata'])
+    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'interactiveSend', 'messageMutation', 'forward', 'groupParticipants', 'groupSettings', 'groupInvite']))
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -377,4 +377,505 @@ test('downloads received and embedded attachments only on request, and sends thr
         assert.deepEqual(client.calls[0].body, { type: 'document', media: bytes, mimetype: 'application/octet-stream', fileName: 'demo.txt', caption: 'demo' })
         assert.deepEqual(client.calls[0].options.quote.message, audio)
     } finally { await adapter.stop() }
+})
+
+test('normalization matches Baileys button/list selection semantics, with mentions and native reply payload', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const button = { buttonsResponseMessage: { selectedButtonId: '!ping', selectedDisplayText: 'Ping', contextInfo: { mentionedJid: ['11@lid'] } } }
+        const list = { listResponseMessage: { title: 'Profile', singleSelectReply: { selectedRowId: '!profile' } } }
+        client.emit('message', incoming('button', button))
+        client.emit('message', incoming('list', list))
+        client.emit('message', incoming('invalid', { buttonsResponseMessage: { selectedDisplayText: '!ping' } }))
+        client.emit('message', incoming('quote', reply('button')))
+        client.emit('message', incoming('fallback', reply('not-seen', '11@lid', { quotedMessage: list })))
+        assert.deepEqual(events.messages.map(m => [m.id, m.text, m.selection]), [
+            ['button', '!ping', { kind: 'button', id: '!ping' }],
+            ['list', '!profile', { kind: 'list', id: '!profile' }],
+            ['quote', '!inspect', undefined], ['fallback', '!inspect', undefined],
+        ])
+        assert.deepEqual(events.messages[0].mentions, ['11@lid'])
+        assert.deepEqual(events.messages[2].quoted.selection, { kind: 'button', id: '!ping' })
+        assert.deepEqual(events.messages[3].quoted.selection, { kind: 'list', id: '!profile' })
+        await adapter.sendText({ chatId: '1@s.whatsapp.net', quoteId: 'button', text: 'pong' })
+        assert.deepEqual(client.calls[0].options.quote.message, button)
+    } finally { await adapter.stop() }
+})
+
+test('nested ordinary wrappers preserve group text, context, media and reaction semantics', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    const key = { remoteJid: '123@g.us', participant: '11@lid', participantAlt: '1@s.whatsapp.net', remoteJidAlt: undefined }
+    const wrap = (name, message) => ({ [name]: { message }, senderKeyDistributionMessage: {} })
+    try {
+        const original = { extendedTextMessage: { text: '!ping', contextInfo: { mentionedJid: ['11@lid'], expiration: 60 } } }
+        client.emit('message', incoming('nested', wrap('ephemeralMessage', wrap('groupMentionedMessage', original)), key))
+        client.emit('message', incoming('caption', wrap('groupMentionedMessage', { imageMessage: { caption: '!image', mimetype: 'image/jpeg' } }), key))
+        client.emit('message', incoming('forward', wrap('botForwardedMessage', { conversation: '!forward' }), key))
+        client.emit('message', incoming('quote', wrap('groupMentionedMessage', { extendedTextMessage: { text: '!inspect', contextInfo: { stanzaId: 'nested', participant: '11@lid', quotedMessage: { conversation: 'untrusted' } } } }), key))
+        client.emit('message', incoming('reaction', wrap('groupMentionedMessage', { reactionMessage: { key: { id: 'nested', remoteJid: '123@g.us' }, text: '👍' } }), key))
+        assert.deepEqual(events.messages.map(m => [m.id, m.text]), [['nested', '!ping'], ['caption', '!image'], ['forward', '!forward'], ['quote', '!inspect']])
+        assert.deepEqual(events.messages[0].mentions, ['11@lid'])
+        assert.equal(events.messages[1].media.kind, 'image')
+        assert.equal(events.messages[3].quoted.text, '!ping')
+        assert.equal(events.reactions[0].targetId, 'nested')
+    } finally { await adapter.stop() }
+})
+
+test('device echoes require self-authorship and matching destination; unsafe and ambiguous wrappers stay rejected', async () => {
+    const reasons = []
+    const logger = { level: 'debug', child() { return this }, trace() {}, debug(_, ctx) { reasons.push(ctx) }, info() {}, warn() {}, error() {} }
+    const { adapter, client, ingress, events } = fixture(new Client(), { logger })
+    await adapter.start(ingress); await tick()
+    const wrap = (name, message) => ({ [name]: { message } })
+    const plain = { conversation: '!ping' }
+    try {
+        const device = destinationJid => ({ deviceSentMessage: { destinationJid, message: plain } })
+        client.emit('message', incoming('self', device('11@lid'), { fromMe: true }))
+        client.emit('message', incoming('other', device('11@lid')))
+        client.emit('message', incoming('wrong-chat', device('2@lid'), { fromMe: true }))
+        client.emit('message', incoming('wrong-destination', device('invalid'), { fromMe: true, remoteJidAlt: undefined }))
+        client.emit('message', incoming('protected', wrap('groupMentionedMessage', wrap('viewOnceMessageV2', plain))))
+        client.emit('message', incoming('edit', wrap('groupMentionedMessage', wrap('editedMessage', plain))))
+        client.emit('message', incoming('mixed', wrap('groupMentionedMessage', { ...plain, protocolMessage: {} })))
+        client.emit('message', incoming('status', wrap('groupStatusMessage', plain)))
+        let deep = plain
+        for (let i = 0; i < 10; i++) deep = wrap('groupMentionedMessage', deep)
+        client.emit('message', incoming('deep', deep))
+        assert.deepEqual(events.messages.map(m => m.id), ['self'])
+        assert.ok(reasons.some(r => r.reason === 'unsupported message content' && r.wrappers?.includes('groupMentionedMessage') && r.contentTypes?.includes('viewOnceMessageV2')))
+        assert.ok(reasons.some(r => r.contentTypes?.includes('conversation') && r.contentTypes?.includes('protocolMessage')))
+        assert.ok(!JSON.stringify(reasons).includes('!ping'))
+    } finally { await adapter.stop() }
+})
+
+
+test('audio and lottie sticker envelopes normalize as stickers, preserving native download and quote payloads', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    const bytes = Buffer.from('sticker')
+    const downloads = []
+    client.message.downloadBytes = async raw => { downloads.push(raw); return bytes }
+    await adapter.start(ingress); await tick()
+    try {
+        const audio = { audioStickerMessage: { message: { stickerMessage: { mimetype: 'image/webp', audioMessage: {} } } } }
+        const lottie = { lottieStickerMessage: { message: { stickerMessage: { isLottie: true } } } }
+        const key = { remoteJid: '123@g.us', participant: '11@lid', participantAlt: '1@s.whatsapp.net', remoteJidAlt: undefined }
+        client.emit('message', incoming('audio-sticker', audio, key))
+        client.emit('message', incoming('lottie-sticker', { ephemeralMessage: { message: lottie } }, key))
+        client.emit('message', incoming('bad-sticker', { audioStickerMessage: { message: { conversation: '!ping' } } }, key))
+        client.emit('message', incoming('mixed-sticker', { audioStickerMessage: { message: { stickerMessage: {}, protocolMessage: {} } } }, key))
+        client.emit('message', incoming('protected-sticker', { audioStickerMessage: { message: { viewOnceMessage: { message: audio } } } }, key))
+        assert.deepEqual(events.messages.map(m => [m.id, m.text, m.media.kind]), [['audio-sticker', '', 'sticker'], ['lottie-sticker', '', 'sticker']])
+        const first = events.messages[0]
+        assert.deepEqual(await adapter.downloadMedia({ chatId: first.chatId, messageId: first.id, media: first.media, mode: 'buffer' }), bytes)
+        assert.deepEqual(downloads, [audio])
+        await adapter.sendText({ chatId: first.chatId, quoteId: first.id, text: 'ok' })
+        assert.deepEqual(client.calls[0].options.quote.message, audio)
+    } finally { await adapter.stop() }
+})
+
+test('native normalization covers every supported content family through ordinary envelope combinations', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    const cases = [
+        [{ conversation: 'plain' }, 'plain'],
+        [{ extendedTextMessage: { text: 'extended' } }, 'extended'],
+        [{ buttonsResponseMessage: { selectedButtonId: 'button' } }, 'button', undefined, 'button'],
+        [{ listResponseMessage: { singleSelectReply: { selectedRowId: 'row' } } }, 'row', undefined, 'list'],
+        [{ templateButtonReplyMessage: { selectedId: 'template' } }, 'template', undefined, 'button'],
+        [{ imageMessage: { caption: 'photo' } }, 'photo', 'image'],
+        [{ videoMessage: { caption: 'video' } }, 'video', 'video'],
+        [{ ptvMessage: {} }, '', 'video'],
+        [{ audioMessage: {} }, '', 'audio'],
+        [{ stickerMessage: {} }, '', 'sticker'],
+        [{ documentMessage: { caption: 'file' } }, 'file', 'document'],
+        [{ documentWithCaptionMessage: { message: { documentMessage: { caption: 'wrapped file' } } } }, 'wrapped file', 'document'],
+        [{ audioStickerMessage: { message: { stickerMessage: {} } } }, '', 'sticker'],
+        [{ lottieStickerMessage: { message: { stickerMessage: {} } } }, '', 'sticker'],
+    ]
+    const wrappers = [[], ['ephemeralMessage'], ['groupMentionedMessage'], ['botForwardedMessage'], ['ephemeralMessage', 'groupMentionedMessage', 'botForwardedMessage']]
+    const key = { remoteJid: '123@g.us', participant: '11@lid', participantAlt: '1@s.whatsapp.net', remoteJidAlt: undefined }
+    const expected = []
+    try {
+        for (const [n, [payload, text, kind, selection]] of cases.entries()) {
+            for (const [w, chain] of wrappers.entries()) {
+                const id = `family-${n}-${w}`
+                const body = chain.reduceRight((message, name) => ({ [name]: { message }, senderKeyDistributionMessage: {} }), { ...payload, messageContextInfo: {}, fastRatchetKeySenderKeyDistributionMessage: {}, $unknowns: [] })
+                client.emit('message', incoming(id, body, key))
+                expected.push([id, text, kind, selection])
+            }
+        }
+        assert.deepEqual(events.messages.map(m => [m.id, m.text, m.media?.kind, m.selection?.kind]), expected)
+        const video = events.messages.find(m => m.id === 'family-7-4')
+        const downloads = []
+        client.message.downloadBytes = async body => { downloads.push(body); return Buffer.from('ptv') }
+        assert.deepEqual(await adapter.downloadMedia({ chatId: video.chatId, messageId: video.id, media: video.media, mode: 'buffer' }), Buffer.from('ptv'))
+        assert.deepEqual(downloads, [{ ptvMessage: {} }])
+        await adapter.sendText({ chatId: video.chatId, quoteId: video.id, text: 'reply' })
+        assert.deepEqual(client.calls[0].options.quote.message, { ptvMessage: {} })
+    } finally { await adapter.stop() }
+})
+
+test('native unwrapping cannot promote protected, control, ambiguous or cyclic content into a command', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const plain = { conversation: '!ping' }
+        const wrap = (field, message) => ({ [field]: { message } })
+        const blocked = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'editedMessage', 'botInvokeMessage', 'groupStatusMessage', 'groupStatusMessageV2', 'associatedChildMessage', 'limitSharingMessage', 'spoilerMessage']
+        for (const field of blocked) client.emit('message', incoming(field, wrap('groupMentionedMessage', wrap(field, plain))))
+        client.emit('message', incoming('protected-ptv', { ptvMessage: { viewOnce: true } }))
+        client.emit('message', incoming('mixed', { ...plain, protocolMessage: {} }))
+        client.emit('message', incoming('bad-doc', wrap('documentWithCaptionMessage', plain)))
+        client.emit('message', incoming('bad-sticker', wrap('audioStickerMessage', wrap('groupMentionedMessage', plain))))
+        client.emit('message', incoming('control', { protocolMessage: {} }))
+        const cycle = { groupMentionedMessage: {} }; cycle.groupMentionedMessage.message = cycle
+        client.emit('message', incoming('cycle', cycle))
+        assert.deepEqual(events.messages, [])
+    } finally { await adapter.stop() }
+})
+
+
+test('mutations translate all five operations using observed native group targets', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us'
+        client.emit('message', incoming('peer', { conversation: 'hello' }, { remoteJid: chatId, participant: '1:3@s.whatsapp.net', participantAlt: '11@lid' }))
+        const peer = { chatId, messageId: 'peer', fromMe: false, participantId: '11@lid' }
+        const key = { remoteJid: chatId, id: 'peer', fromMe: false, participant: '1@s.whatsapp.net' }
+        await adapter.mutateMessage({ ...peer, kind: 'reaction', text: '👍' })
+        await adapter.mutateMessage({ ...peer, kind: 'reaction', text: '' })
+        await adapter.mutateMessage({ ...peer, kind: 'pin', duration: 604800 })
+        await adapter.mutateMessage({ ...peer, kind: 'unpin' })
+        assert.deepEqual(client.calls.map(c => c.body), [
+            { type: 'reaction', target: key, emoji: '👍' }, { type: 'reaction', target: key, emoji: '' },
+            { type: 'pin', target: key, durationSecs: 604800 }, { type: 'unpin', target: key },
+        ])
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'edit', text: 'no' }), /another sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, participantId: '12@lid', kind: 'delete' }), /sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, fromMe: true, kind: 'delete' }), /sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, chatId: '456@g.us', kind: 'delete' }), /unknown/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'pin', duration: 42 }), /duration/)
+        assert.equal(client.calls.length, 4)
+        const sent = await adapter.sendText({ chatId, text: 'Pong!' })
+        const own = { chatId, messageId: sent.id, fromMe: true, participantId: '99@lid' }
+        await adapter.mutateMessage({ ...own, kind: 'edit', text: 'Pong! 10ms', mentions: ['11@lid'] })
+        assert.deepEqual(client.calls.at(-1), { chatId, body: { type: 'text', text: 'Pong! 10ms' }, options: {
+            contextInfo: { mentionedJids: ['11@lid'] }, editKey: { remoteJid: chatId, id: sent.id, fromMe: true, participant: '99@lid' },
+        } })
+        await adapter.sendText({ chatId, quoteId: sent.id, text: 'quoted' })
+        assert.equal(client.calls.at(-1).options.quote.message.conversation, 'Pong! 10ms')
+        await adapter.mutateMessage({ ...peer, kind: 'delete' })
+        assert.deepEqual(client.calls.at(-1).body, { type: 'revoke', target: key })
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'reaction', text: 'x' }), /unknown/)
+    } finally { await adapter.stop() }
+})
+
+test('mutation rejects embedded and expired originals and does not update cache on native failure', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '1@s.whatsapp.net'
+        const peer = { chatId, fromMe: false, kind: 'delete' }
+        client.emit('message', incoming('reply', reply('embedded')))
+        client.emit('message', incoming('expired', { conversation: 'old' }, {}, { expirationSeconds: 1, timestampSeconds: 1 }))
+        for (const messageId of ['embedded', 'expired']) await assert.rejects(adapter.mutateMessage({ ...peer, messageId }), /unknown/)
+        const sent = await adapter.sendText({ chatId, text: 'before' })
+        const send = client.message.send
+        client.message.send = async () => ({ id: 'failed', ack: { error: '403' } })
+        await assert.rejects(adapter.mutateMessage({ chatId, messageId: sent.id, fromMe: true, kind: 'edit', text: 'after' }), /acknowledge/)
+        client.message.send = send
+        await adapter.sendText({ chatId, quoteId: sent.id, text: 'quote' })
+        assert.equal(client.calls.at(-1).options.quote.message.conversation, 'before')
+        const media = await adapter.sendMedia({ chatId, source: Buffer.from('demo'), kind: 'image' })
+        await assert.rejects(adapter.sendText({ chatId, quoteId: media.id, text: 'quote' }), /unobserved/)
+        await assert.rejects(adapter.mutateMessage({ chatId, messageId: media.id, fromMe: true, kind: 'edit', text: 'no' }), /non-text/)
+        await adapter.mutateMessage({ chatId, messageId: media.id, fromMe: true, kind: 'reaction', text: '👍' })
+        assert.deepEqual(client.calls.at(-1).body.target, { remoteJid: chatId, id: media.id, fromMe: true })
+        let finish
+        client.message.send = () => new Promise(resolve => { finish = resolve })
+        const pending = adapter.mutateMessage({ chatId, messageId: sent.id, fromMe: true, kind: 'delete' })
+        const rejected = assert.rejects(pending, { code: 'NOT_READY' })
+        await adapter.stop(); finish({ id: 'late' }); await rejected
+    } finally { await adapter.stop() }
+})
+
+
+test('forwarding preserves native media, captions, mentions and score without source chat context', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us', destination = '2@s.whatsapp.net'
+        const key = { remoteJid: chatId, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        const contextInfo = { stanzaId: 'quoted', participant: '11@lid', quotedMessage: { conversation: 'private quote' }, forwardingScore: 3, mentionedJid: ['11@lid'] }
+        const request = messageId => ({ chatId: destination, source: { chatId, messageId, fromMe: false, participantId: '11@lid' } })
+        client.emit('message', incoming('text', { extendedTextMessage: { text: 'hello @11', contextInfo } }, key))
+        const receipt = await adapter.forwardMessage(request('text'))
+        assert.deepEqual(client.calls.at(-1), { chatId: destination, body: { conversation: 'hello @11' }, options: { forward: { score: 4 }, mentions: ['11@lid'] } })
+        assert.ok(receipt.id)
+        await adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: receipt.id, fromMe: true } })
+        assert.equal(client.calls.at(-1).options.forward.score, 5)
+        const media = { caption: 'caption @11', mimetype: 'image/jpeg', directPath: '/media', mediaKey: new Uint8Array([1, 2]), contextInfo }
+        client.emit('message', incoming('image', { imageMessage: media, senderKeyDistributionMessage: {} }, key))
+        const forwarded = await adapter.forwardMessage(request('image'))
+        assert.deepEqual(client.calls.at(-1), { chatId: destination, body: { imageMessage: { ...media, contextInfo: undefined } }, options: { forward: { score: 4 }, mentions: ['11@lid'] } })
+        assert.equal(media.contextInfo, contextInfo)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: forwarded.id, fromMe: true } }), /forwarding/)
+        for (const [field, part] of [['videoMessage', { caption: 'video' }], ['ptvMessage', {}], ['audioMessage', { ptt: true }], ['stickerMessage', {}], ['documentMessage', { fileName: 'note.txt' }]]) {
+            client.emit('message', incoming(field, { [field]: part }, key))
+            await adapter.forwardMessage(request(field))
+            assert.deepEqual(client.calls.at(-1).body, { [field]: { ...part, contextInfo: undefined } })
+        }
+        client.emit('message', incoming('document-wrap', { documentWithCaptionMessage: { message: { documentMessage: { caption: 'doc' } } } }, key))
+        await adapter.forwardMessage(request('document-wrap'))
+        assert.deepEqual(client.calls.at(-1).body, { documentMessage: { caption: 'doc', contextInfo: undefined } })
+    } finally { await adapter.stop() }
+})
+
+test('forwarding rejects unauthorized, unobserved, protected and expiring sources and stale ACKs', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us', destination = '2@s.whatsapp.net'
+        const key = { remoteJid: chatId, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        const request = messageId => ({ chatId: destination, source: { chatId, messageId, fromMe: false, participantId: '11@lid' } })
+        client.emit('message', incoming('text', { conversation: 'hello' }, key))
+        client.emit('message', incoming('expiring', { conversation: 'temporary' }, key, { expirationSeconds: 3600 }))
+        client.emit('message', incoming('expired', { conversation: 'old' }, key, { expirationSeconds: 1, timestampSeconds: 1 }))
+        client.emit('message', incoming('ephemeral', { ephemeralMessage: { message: { conversation: 'temporary' } } }, key))
+        client.emit('message', incoming('protected', { viewOnceMessage: { message: { imageMessage: {} } } }, key))
+        client.emit('message', incoming('selection', { buttonsResponseMessage: { selectedButtonId: 'hello' } }, key))
+        client.emit('message', incoming('quote', reply('embedded'), key))
+        for (const id of ['expiring', 'expired', 'ephemeral', 'protected', 'selection', 'embedded', 'unknown']) await assert.rejects(adapter.forwardMessage(request(id)))
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), chatId: 'status@broadcast' }), /destination/)
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), source: { ...request('text').source, participantId: '12@lid' } }), /sender/)
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), source: { ...request('text').source, fromMe: true } }), /sender/)
+        assert.equal(client.calls.length, 0)
+        const sent = await adapter.sendText({ chatId: destination, text: 'before' })
+        await adapter.mutateMessage({ kind: 'edit', chatId: destination, messageId: sent.id, fromMe: true, text: 'after' })
+        await adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: sent.id, fromMe: true } })
+        assert.deepEqual(client.calls.at(-1).body, { conversation: 'after' })
+        client.message.send = async () => ({ id: 'failed', ack: { error: '403' } })
+        await assert.rejects(adapter.forwardMessage(request('text')), /acknowledge/)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: 'failed', fromMe: true } }), /unknown/)
+        let finish
+        client.message.send = () => new Promise(resolve => { finish = resolve })
+        const pending = adapter.forwardMessage(request('text'))
+        const rejected = assert.rejects(pending, { code: 'NOT_READY' })
+        await adapter.stop(); finish({ id: 'late' }); await rejected
+    } finally { await adapter.stop() }
+})
+
+test('compiled Yabai command resends through Zapo without adapter-specific application code', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const transport = createTransport({ auth: client.store })
+    let result
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('forward', c => c.action(async ctx => { result = await ctx.resend({}, { to: '2@s.whatsapp.net' }) }))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        client.emit('message', incoming('source', { imageMessage: { caption: '!forward', mimetype: 'image/jpeg' } }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.equal(result?.key.id, 'sent-1')
+        assert.equal(client.calls.length, 1)
+        assert.deepEqual(client.calls[0], { chatId: '2@s.whatsapp.net', body: { imageMessage: { caption: '!forward', mimetype: 'image/jpeg', contextInfo: undefined } }, options: { forward: { score: 1 } } })
+    } finally { await app.stop() }
+})
+
+
+function groupOperations(client) {
+    const calls = []
+    let outcomes
+    for (const action of ['add', 'remove', 'promote', 'demote']) {
+        client.group[`${action}Participants`] = async (jid, participants) => {
+            calls.push([action, jid, [...participants]])
+            return outcomes ?? participants.map(jid => ({ jid, status: 'ok', code: 200 }))
+        }
+    }
+    client.group.setSetting = async (...args) => { calls.push(['setting', ...args]) }
+    client.group.queryInviteCode = async jid => { calls.push(['invite', jid]); return 'Abc_123-xyz' }
+    return { calls, set outcomes(value) { outcomes = value } }
+}
+
+test('group administration maps all participant actions, settings and invite lookup', async () => {
+    const { adapter, client, ingress } = fixture()
+    const { calls } = groupOperations(client)
+    await adapter.start(ingress)
+    try {
+        const jid = '123@g.us', participants = Object.freeze(['1@s.whatsapp.net', '22@lid'])
+        for (const action of ['add', 'remove', 'promote', 'demote']) await adapter.groupParticipantsUpdate(jid, participants, action)
+        for (const setting of ['announcement', 'not_announcement', 'locked', 'unlocked']) await adapter.groupSettingUpdate(jid, setting)
+        assert.equal(await adapter.groupInviteCode(jid), 'Abc_123-xyz')
+        assert.deepEqual(calls, [
+            ...['add', 'remove', 'promote', 'demote'].map(action => [action, jid, participants]),
+            ['setting', jid, 'announcement', true], ['setting', jid, 'announcement', false],
+            ['setting', jid, 'restrict', true], ['setting', jid, 'restrict', false], ['invite', jid],
+        ])
+    } finally { await adapter.stop() }
+})
+
+test('group participant results require complete distinct successful acknowledgements with verified aliases', async () => {
+    const { adapter, client, ingress } = fixture()
+    const ops = groupOperations(client)
+    await adapter.start(ingress)
+    try {
+        const jid = '123@g.us', participants = ['1@s.whatsapp.net', '22@lid']
+        const ok = (jid, extra = {}) => ({ jid, status: 'ok', code: 200, ...extra })
+        const run = () => adapter.groupParticipantsUpdate(jid, participants, 'add')
+        ops.outcomes = [ok('22@lid'), ok('11@lid', { phoneNumber: '1@s.whatsapp.net' })]
+        await run()
+        for (const results of [
+            [], [ok('22@lid')], [ok('1@s.whatsapp.net'), ok('22@lid', { status: 'error', code: 403 })],
+            [ok('1@s.whatsapp.net'), ok('22@lid', { code: 409 })],
+            [ok('1@s.whatsapp.net'), ok('1@s.whatsapp.net')], [ok('1@s.whatsapp.net'), ok('33@lid')],
+            [ok('11@lid'), ok('22@lid')],
+            [ok('1@s.whatsapp.net', { phoneNumber: '3@s.whatsapp.net' }), ok('22@lid')],
+            [ok('1@s.whatsapp.net'), ok('22@lid', { phoneNumber: '1@s.whatsapp.net' })],
+        ]) {
+            ops.outcomes = results
+            await assert.rejects(run, /participant/)
+        }
+    } finally { await adapter.stop() }
+})
+
+test('group administration rejects invalid requests before native calls and propagates native failures', async () => {
+    const { adapter, client, ingress } = fixture()
+    const { calls } = groupOperations(client)
+    const jid = '123@g.us'
+    await assert.rejects(adapter.groupInviteCode(jid), { code: 'NOT_READY' })
+    await adapter.start(ingress)
+    try {
+        for (const [chat, ids, action] of [
+            ['1@s.whatsapp.net', ['22@lid'], 'add'], [jid, [], 'add'], [jid, ['bad'], 'add'],
+            [jid, ['22:1@lid'], 'add'], [jid, ['22@lid', '22@lid'], 'add'], [jid, ['22@lid'], 'ban'],
+        ]) await assert.rejects(adapter.groupParticipantsUpdate(chat, ids, action), TypeError)
+        await assert.rejects(adapter.groupSettingUpdate(jid, 'invalid'), TypeError)
+        await assert.rejects(adapter.groupSettingUpdate('1@s.whatsapp.net', 'locked'), TypeError)
+        await assert.rejects(adapter.groupInviteCode('1@s.whatsapp.net'), TypeError)
+        assert.equal(calls.length, 0)
+        const denied = new Error('403 not authorized')
+        client.group.setSetting = async () => { throw denied }
+        client.group.removeParticipants = async () => { throw denied }
+        await assert.rejects(adapter.groupSettingUpdate(jid, 'locked'), error => error === denied)
+        await assert.rejects(adapter.groupParticipantsUpdate(jid, ['22@lid'], 'remove'), error => error === denied)
+        for (const value of ['', 'https://example.com', 'bad code', undefined]) {
+            client.group.queryInviteCode = async () => value
+            await assert.rejects(adapter.groupInviteCode(jid), /invite code/)
+        }
+    } finally { await adapter.stop() }
+})
+
+test('group operations reject late results after transport stop', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress)
+    const pending = []
+    client.group.addParticipants = () => new Promise(resolve => pending.push(() => resolve([{ jid: '22@lid', status: 'ok', code: 200 }])))
+    client.group.setSetting = () => new Promise(resolve => pending.push(resolve))
+    client.group.queryInviteCode = () => new Promise(resolve => pending.push(() => resolve('code')))
+    const jid = '123@g.us'
+    const rejected = [adapter.groupParticipantsUpdate(jid, ['22@lid'], 'add'), adapter.groupSettingUpdate(jid, 'locked'), adapter.groupInviteCode(jid)]
+        .map(promise => assert.rejects(promise, { code: 'NOT_READY' }))
+    assert.equal(pending.length, 3)
+    await adapter.stop()
+    pending.forEach(resolve => resolve())
+    await Promise.all(rejected)
+})
+
+test('compiled Yabai group command uses existing chat API and invalidates metadata on success and partial failure', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const ops = groupOperations(client)
+    const transport = createTransport({ auth: client.store })
+    const results = []
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('admin', c => c.action(async ({ chat }) => {
+            results.push([await chat.promote(['11@lid', '22@lid']), await chat.getInviteCode()])
+        }))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        const jid = '123@g.us', key = { remoteJid: jid, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        client.emit('message', incoming('admin-1', { conversation: '!admin' }, key))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(results, [[true, 'Abc_123-xyz']])
+        assert.equal(app.caches.groups.get(jid), undefined)
+        ops.outcomes = [{ jid: '11@lid', status: 'ok', code: 200 }, { jid: '22@lid', status: 'error', code: 403 }]
+        client.emit('message', incoming('admin-2', { conversation: '!admin' }, key))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(results, [[true, 'Abc_123-xyz'], [false, 'Abc_123-xyz']])
+        assert.equal(app.caches.groups.get(jid), undefined)
+    } finally { await app.stop() }
+})
+
+
+test('interactive delivery maps buttons and lists to native protobufs; selection ids round trip', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '1@s.whatsapp.net'
+        client.emit('message', incoming('menu-request', { conversation: '!menu' }))
+        const choices = [{ id: '!ping', title: 'Ping' }, { id: '!help', title: 'Help' }]
+        assert.deepEqual(await adapter.sendInteractive({ chatId, kind: 'button', text: 'Menu', choices, quoteId: 'menu-request', mentions: ['11@lid'] }), { id: 'sent-1' })
+        assert.deepEqual(client.calls[0], { chatId, body: { buttonsMessage: { contentText: 'Menu', headerType: 1, buttons: [
+            { buttonId: '!ping', buttonText: { displayText: 'Ping' }, type: 1 },
+            { buttonId: '!help', buttonText: { displayText: 'Help' }, type: 1 },
+        ] } }, options: { contextInfo: { mentionedJids: ['11@lid'] }, quote: { id: 'menu-request', remoteJid: chatId, participant: chatId, message: { conversation: '!menu' } } } })
+        await adapter.sendInteractive({ chatId: '123@g.us', kind: 'list', text: 'Menu', choices })
+        assert.deepEqual(client.calls[1], { chatId: '123@g.us', body: { listMessage: { description: 'Menu', buttonText: 'Choose', listType: 1, sections: [{ rows: [{ rowId: '!ping', title: 'Ping' }, { rowId: '!help', title: 'Help' }] }] } }, options: {} })
+        client.emit('message', incoming('button-response', { buttonsResponseMessage: { selectedButtonId: '!ping', selectedDisplayText: 'Ping' } }))
+        client.emit('message', incoming('list-response', { listResponseMessage: { singleSelectReply: { selectedRowId: '!help' } } }, { remoteJid: '123@g.us', participant: '11@lid', participantAlt: '1@s.whatsapp.net' }))
+        assert.deepEqual(events.messages.slice(1).map(m => [m.text, m.selection]), [['!ping', { kind: 'button', id: '!ping' }], ['!help', { kind: 'list', id: '!help' }]])
+        const target = { chatId, messageId: 'sent-1', fromMe: true }
+        await assert.rejects(adapter.mutateMessage({ ...target, kind: 'edit', text: 'no' }), /editing non-text/)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: target }), /forwarding/)
+        await assert.rejects(adapter.sendText({ chatId, text: 'no', quoteId: 'sent-1' }), /unobserved/)
+        await adapter.mutateMessage({ ...target, kind: 'reaction', text: '👍' })
+        assert.equal(client.calls[2].body.type, 'reaction')
+    } finally { await adapter.stop() }
+})
+
+test('interactive delivery rejects malformed requests, failed acknowledgements and stale sessions', async () => {
+    const { adapter, client, ingress } = fixture()
+    const request = { chatId: '1@s.whatsapp.net', kind: 'button', text: 'Menu', choices: [{ id: 'one', title: 'One' }] }
+    await assert.rejects(adapter.sendInteractive(request), { code: 'NOT_READY' })
+    await adapter.start(ingress); await tick()
+    try {
+        for (const change of [{ kind: 'unknown' }, { text: '' }, { choices: [] }, { choices: [null] },
+            { choices: [{ id: 'x', title: ' ' }] }, { choices: [{ id: 'x', title: 'X' }, { id: 'x', title: 'Y' }] },
+            { choices: Array.from({ length: 4 }, (_, i) => ({ id: String(i), title: 'Choice' })) },
+            { kind: 'list', choices: Array.from({ length: 11 }, (_, i) => ({ id: String(i), title: 'Choice' })) },
+            { chatId: 'invalid' }]) await assert.rejects(adapter.sendInteractive({ ...request, ...change }), error => error instanceof TypeError || error instanceof RangeError)
+        await assert.rejects(adapter.sendInteractive({ ...request, quoteId: 'missing' }), /unobserved/)
+        assert.equal(client.calls.length, 0)
+        client.message.send = async () => ({ id: 'failed', ack: { error: 'rejected' } })
+        await assert.rejects(adapter.sendInteractive(request), /acknowledge/)
+        await assert.rejects(adapter.mutateMessage({ chatId: request.chatId, messageId: 'failed', fromMe: true, kind: 'delete' }), /unknown or expired/)
+        let resolve
+        client.message.send = () => new Promise(r => { resolve = r })
+        const rejected = assert.rejects(adapter.sendInteractive(request), { code: 'NOT_READY' })
+        await adapter.stop(); resolve({ id: 'late' }); await rejected
+    } finally { await adapter.stop() }
+})
+
+test('compiled application sends interactive choices and routes native selection through the existing contract', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const transport = createTransport({ auth: client.store })
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('menu', c => c.action(ctx => ctx.send({ interactive: { kind: 'button', text: 'Menu', choices: [{ id: '!ping', title: 'Ping' }] } })))
+        .command('ping', c => c.action('Pong!'))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        client.emit('message', incoming('menu', { conversation: '!menu' }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.equal(client.calls[0].body.buttonsMessage.buttons[0].buttonId, '!ping')
+        client.emit('message', incoming('selection', { buttonsResponseMessage: { selectedButtonId: '!ping', selectedDisplayText: 'Ping' } }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(client.calls[1].body, { type: 'text', text: 'Pong!' })
+    } finally { await app.stop() }
 })
