@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation', 'forward', 'groupParticipants', 'groupSettings', 'groupInvite']))
+    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'interactiveSend', 'messageMutation', 'forward', 'groupParticipants', 'groupSettings', 'groupInvite']))
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -808,5 +808,74 @@ test('compiled Yabai group command uses existing chat API and invalidates metada
         for (let i = 0; i < 10; i++) await tick()
         assert.deepEqual(results, [[true, 'Abc_123-xyz'], [false, 'Abc_123-xyz']])
         assert.equal(app.caches.groups.get(jid), undefined)
+    } finally { await app.stop() }
+})
+
+
+test('interactive delivery maps buttons and lists to native protobufs; selection ids round trip', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '1@s.whatsapp.net'
+        client.emit('message', incoming('menu-request', { conversation: '!menu' }))
+        const choices = [{ id: '!ping', title: 'Ping' }, { id: '!help', title: 'Help' }]
+        assert.deepEqual(await adapter.sendInteractive({ chatId, kind: 'button', text: 'Menu', choices, quoteId: 'menu-request', mentions: ['11@lid'] }), { id: 'sent-1' })
+        assert.deepEqual(client.calls[0], { chatId, body: { buttonsMessage: { contentText: 'Menu', headerType: 1, buttons: [
+            { buttonId: '!ping', buttonText: { displayText: 'Ping' }, type: 1 },
+            { buttonId: '!help', buttonText: { displayText: 'Help' }, type: 1 },
+        ] } }, options: { contextInfo: { mentionedJids: ['11@lid'] }, quote: { id: 'menu-request', remoteJid: chatId, participant: chatId, message: { conversation: '!menu' } } } })
+        await adapter.sendInteractive({ chatId: '123@g.us', kind: 'list', text: 'Menu', choices })
+        assert.deepEqual(client.calls[1], { chatId: '123@g.us', body: { listMessage: { description: 'Menu', buttonText: 'Choose', listType: 1, sections: [{ rows: [{ rowId: '!ping', title: 'Ping' }, { rowId: '!help', title: 'Help' }] }] } }, options: {} })
+        client.emit('message', incoming('button-response', { buttonsResponseMessage: { selectedButtonId: '!ping', selectedDisplayText: 'Ping' } }))
+        client.emit('message', incoming('list-response', { listResponseMessage: { singleSelectReply: { selectedRowId: '!help' } } }, { remoteJid: '123@g.us', participant: '11@lid', participantAlt: '1@s.whatsapp.net' }))
+        assert.deepEqual(events.messages.slice(1).map(m => [m.text, m.selection]), [['!ping', { kind: 'button', id: '!ping' }], ['!help', { kind: 'list', id: '!help' }]])
+        const target = { chatId, messageId: 'sent-1', fromMe: true }
+        await assert.rejects(adapter.mutateMessage({ ...target, kind: 'edit', text: 'no' }), /editing non-text/)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: target }), /forwarding/)
+        await assert.rejects(adapter.sendText({ chatId, text: 'no', quoteId: 'sent-1' }), /unobserved/)
+        await adapter.mutateMessage({ ...target, kind: 'reaction', text: '👍' })
+        assert.equal(client.calls[2].body.type, 'reaction')
+    } finally { await adapter.stop() }
+})
+
+test('interactive delivery rejects malformed requests, failed acknowledgements and stale sessions', async () => {
+    const { adapter, client, ingress } = fixture()
+    const request = { chatId: '1@s.whatsapp.net', kind: 'button', text: 'Menu', choices: [{ id: 'one', title: 'One' }] }
+    await assert.rejects(adapter.sendInteractive(request), { code: 'NOT_READY' })
+    await adapter.start(ingress); await tick()
+    try {
+        for (const change of [{ kind: 'unknown' }, { text: '' }, { choices: [] }, { choices: [null] },
+            { choices: [{ id: 'x', title: ' ' }] }, { choices: [{ id: 'x', title: 'X' }, { id: 'x', title: 'Y' }] },
+            { choices: Array.from({ length: 4 }, (_, i) => ({ id: String(i), title: 'Choice' })) },
+            { kind: 'list', choices: Array.from({ length: 11 }, (_, i) => ({ id: String(i), title: 'Choice' })) },
+            { chatId: 'invalid' }]) await assert.rejects(adapter.sendInteractive({ ...request, ...change }), error => error instanceof TypeError || error instanceof RangeError)
+        await assert.rejects(adapter.sendInteractive({ ...request, quoteId: 'missing' }), /unobserved/)
+        assert.equal(client.calls.length, 0)
+        client.message.send = async () => ({ id: 'failed', ack: { error: 'rejected' } })
+        await assert.rejects(adapter.sendInteractive(request), /acknowledge/)
+        await assert.rejects(adapter.mutateMessage({ chatId: request.chatId, messageId: 'failed', fromMe: true, kind: 'delete' }), /unknown or expired/)
+        let resolve
+        client.message.send = () => new Promise(r => { resolve = r })
+        const rejected = assert.rejects(adapter.sendInteractive(request), { code: 'NOT_READY' })
+        await adapter.stop(); resolve({ id: 'late' }); await rejected
+    } finally { await adapter.stop() }
+})
+
+test('compiled application sends interactive choices and routes native selection through the existing contract', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const transport = createTransport({ auth: client.store })
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('menu', c => c.action(ctx => ctx.send({ interactive: { kind: 'button', text: 'Menu', choices: [{ id: '!ping', title: 'Ping' }] } })))
+        .command('ping', c => c.action('Pong!'))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        client.emit('message', incoming('menu', { conversation: '!menu' }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.equal(client.calls[0].body.buttonsMessage.buttons[0].buttonId, '!ping')
+        client.emit('message', incoming('selection', { buttonsResponseMessage: { selectedButtonId: '!ping', selectedDisplayText: 'Ping' } }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(client.calls[1].body, { type: 'text', text: 'Pong!' })
     } finally { await app.stop() }
 })

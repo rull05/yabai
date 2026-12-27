@@ -2,9 +2,10 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { fileURLToPath } from 'node:url'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportAdapter, TransportDelivery, TransportForward, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportMessageTarget, TransportMutation, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+import type { TransportAdapter, TransportDelivery, TransportForward, TransportIdentity, TransportIngress, TransportInteractiveSend, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportMessageTarget, TransportMutation, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
 
 import { forwardPayload, messageContent, unwrapContent, type InboundContent } from './normalized.js'
+import { interactivePayload } from './interactive.js'
 
 import type {
     Logger, LogLevel, Proto, WaClient, WaClientEventMap, WaGroupEventParticipant,
@@ -414,6 +415,20 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             if (!lookup(session, keyFor(chatId, result.id))) remember(session, chatId, {
                 snapshot: { id: result.id, sender: account(session), text, fromMe: true }, nativeParticipant: account(session).id,
                 forwardable: { body: { conversation: text }, score: 0, mentions: request.mentions },
+            })
+            return { id: result.id }
+        },
+        async sendInteractive(request: TransportInteractiveSend) {
+            const session = ready()
+            const body = interactivePayload(request)
+            const result = await session.client!.message.send(request.chatId, body, sendOptions(session, request))
+            assertActive(session)
+            if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the interactive message')
+            // The SDK adds native delivery context and does not return the final
+            // protobuf. Retain a mutation target, not a fabricated quote or text.
+            if (!lookup(session, keyFor(request.chatId, result.id))) remember(session, request.chatId, {
+                snapshot: { id: result.id, sender: account(session), fromMe: true, text: request.text },
+                nativeParticipant: account(session).id, targetOnly: true,
             })
             return { id: result.id }
         },

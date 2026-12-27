@@ -94,10 +94,18 @@ final shutdown if they no longer need it.
 - Group announcement and metadata-edit restriction settings, and invite-code
   lookup. The existing core bridge invalidates group metadata after mutations,
   including partial failures. WhatsApp enforces the bot's group permissions.
-- Outbound interactive messages, native-flow responses, view-once content,
-  and full native reconnection handling are not implemented in this milestone.
+- Outbound single-choice buttons and lists via the native protobuf send API.
+  The adapter limits buttons to three choices and lists to ten; list action
+  text defaults to `Choose`. Mentions and observed quote targets use the same
+  native delivery options as text. Acknowledged menus are mutation targets,
+  but cannot be edited as text, quoted or forwarded from the adapter cache.
+  Native server acceptance does not guarantee recipient UI rendering: legacy
+  buttons/lists need live testing on the intended WhatsApp clients. Baileys
+  does not yet advertise this capability in this workspace.
+- Native-flow responses, view-once content, and full native reconnection
+  handling are not implemented in this milestone.
 
-`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation`, `forward`, `groupMetadata`, `groupParticipants`, `groupSettings` and `groupInvite`. Inbound reactions
+`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `interactiveSend`, `messageMutation`, `forward`, `groupMetadata`, `groupParticipants`, `groupSettings` and `groupInvite`. Inbound reactions
 and text quotes are features of normalized ingress rather than outbound capability
 flags. The adapter compiles against the official
 `zapo-js@1.14.0` client, events, logger and store types and loads the SDK on
