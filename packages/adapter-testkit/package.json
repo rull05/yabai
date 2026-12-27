@@ -1,6 +1,6 @@
 {
   "name": "@yabaijs/adapter-testkit",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "description": "Shared transport conformance tests for Yabai adapters",
   "type": "module",
   "license": "MIT",
@@ -16,6 +16,6 @@
     "README.md"
   ],
   "peerDependencies": {
-    "yabai": "2.0.0-alpha.4"
+    "yabai": "2.0.0-alpha.5"
   }
 }

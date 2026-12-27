@@ -5,7 +5,7 @@ import { createIdentityResolver } from './identity-resolution.js'
 import { mediaContent, nativeMedia } from './normalized-media.js'
 import { buildSocketConnection, type NativeAuthState, type NativePairingOptions } from './socket.js'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage } from 'yabai/transport'
+import type { TransportDelivery, TransportMessageTarget, TransportAdapter, TransportIdentity, TransportIngress, TransportMessage, TransportMessageSnapshot, TransportParticipant } from 'yabai/transport'
 
 export interface TransportOptions {
     readonly auth: NativeAuthState | Promise<NativeAuthState>
@@ -19,8 +19,10 @@ const user = /^\d+@(lid|s\.whatsapp\.net)$/
 const deviceUser = /^\d+(?:_\d+)?(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/
 const group = /^\d+(?:-\d+)?@g\.us$/
 
+const validMessageId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id)
+
 function canonical(value?: string | null): string | undefined {
-    if (!value || !deviceUser.test(value)) return
+    if (typeof value !== 'string' || !deviceUser.test(value)) return
     const normalized = jidNormalizedUser(value)
     return user.test(normalized) ? normalized : undefined
 }
@@ -36,7 +38,7 @@ function normalizeIdentity(id?: string | null, alt?: string | null): TransportId
 
 function sender(key: WAMessageKey, bot: TransportIdentity): Pick<TransportMessage, 'id' | 'chatId' | 'sender' | 'fromMe'> | undefined {
     const jid = key.remoteJid
-    if (!jid || !key.id || key.id.length > 256 || /[\x00-\x1f\x7f]/.test(key.id)) return
+    if (!jid || !validMessageId(key.id)) return
     const chatId = group.test(jid) ? jid : canonical(jid)
     if (!chatId) return
     const identity = key.fromMe ? bot : group.test(jid)
@@ -70,6 +72,48 @@ function normalizeText(raw: WAMessage, bot: TransportIdentity): TransportMessage
     }
 }
 
+/** Context is used only for supported messages. Embedded quotes are sender-supplied snapshots. */
+function messageContext(raw: WAMessage) {
+    const body = raw.message
+    switch (getContentType(body ?? undefined)) {
+        case 'extendedTextMessage': return body?.extendedTextMessage?.contextInfo
+        case 'imageMessage': return body?.imageMessage?.contextInfo
+        case 'videoMessage': return body?.videoMessage?.contextInfo
+        case 'audioMessage': return body?.audioMessage?.contextInfo
+        case 'stickerMessage': return body?.stickerMessage?.contextInfo
+        case 'documentMessage': return body?.documentMessage?.contextInfo
+        case 'documentWithCaptionMessage': return body?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo
+    }
+}
+
+function sameIdentity(a: TransportIdentity, b: TransportIdentity): boolean {
+    return a.id === b.id || a.id === b.phone || a.phone === b.id || (a.phone !== undefined && a.phone === b.phone)
+}
+
+/** Embedded media must use ordinary WhatsApp download locations. Never request a
+ * native reupload using a synthetic key. */
+function safeEmbeddedMedia(raw: WAMessage): boolean {
+    const body = raw.message
+    const type = getContentType(body ?? undefined)
+    const part = type === 'imageMessage' ? body?.imageMessage
+        : type === 'videoMessage' ? body?.videoMessage
+        : type === 'audioMessage' ? body?.audioMessage
+        : type === 'stickerMessage' ? body?.stickerMessage
+        : type === 'documentMessage' ? body?.documentMessage
+        : type === 'documentWithCaptionMessage' ? body?.documentWithCaptionMessage?.message?.documentMessage
+        : undefined
+    if (!part) return false
+    const { url, directPath } = part
+    if (directPath != null && (typeof directPath !== 'string' || !/^\/(?!\/)[^\s\\\x00-\x1f\x7f]+$/.test(directPath))) return false
+    if (url != null) {
+        try {
+            const parsed = new URL(url)
+            if (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.whatsapp.net') || parsed.username || parsed.password || parsed.port) return false
+        } catch { return false }
+    }
+    return !!(url || directPath)
+}
+
 /** Opt-in Baileys transport using the same contract as external adapters. */
 export function createTransport(options: TransportOptions, createSocket: typeof makeWASocket = makeWASocket,
     download: typeof downloadMediaMessage = downloadMediaMessage): TransportAdapter {
@@ -84,8 +128,13 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
     let ingress: TransportIngress | undefined
     let latest: WASocket | undefined
     let ready: WASocket | undefined
+    let resolveReadyIdentity: ReturnType<typeof createIdentityResolver> | undefined
     let rejectStartup: ((error: Error) => void) | undefined
-    const messages = new Map<string, { raw: WAMessage; mediaId?: string; sender?: TransportIdentity }>()
+    const messages = new Map<string, { raw: WAMessage; mediaId?: string; sender?: TransportIdentity; snapshot?: TransportMessageSnapshot }>()
+    // Unverified embedded quotes never become observed messages or mutation targets.
+    const embeddedMedia = new Map<string, { chatId: string; messageId: string; raw: WAMessage }>()
+    const unsupportedOriginals = new Set<string>()
+    function clearMessages() { messages.clear(); embeddedMedia.clear(); unsupportedOriginals.clear() }
     let mediaSequence = 0
     const messageKey = (chatId: string, id: string) => JSON.stringify([chatId, id])
     function remember(chatId: string, id: string, raw: WAMessage, hasMedia = false, sender?: TransportIdentity): string | undefined {
@@ -93,9 +142,72 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
         // Repeated upserts for the same message keep a valid reference. Eviction or
         // reconnect invalidates it, even if the backend later reuses the message ID.
         const mediaId = hasMedia ? messages.get(key)?.mediaId ?? `media-${++mediaSequence}` : undefined
+        unsupportedOriginals.delete(key)
         messages.set(key, { raw, mediaId, sender })
         if (messages.size > 1024) messages.delete(messages.keys().next().value!)
         return mediaId
+    }
+
+    async function quotedSnapshot(raw: WAMessage, source: TransportMessage,
+        resolveIdentity: ReturnType<typeof createIdentityResolver>, active: () => boolean): Promise<TransportMessageSnapshot | undefined> {
+        const context = messageContext(raw)
+        if (!context || !validMessageId(context.stanzaId) || !context.quotedMessage || context.stanzaId === raw.key.id) return
+        const chatId = source.chatId
+        if (context.remoteJid && (group.test(chatId) ? context.remoteJid : canonical(context.remoteJid)) !== chatId) return
+        const key = messageKey(chatId, context.stanzaId)
+        const cached = messages.get(key)
+        if (cached) {
+            const snapshot = cached.snapshot
+            if (!snapshot) return
+            if (context.participant) {
+                const participant = normalizeIdentity(context.participant)
+                if (!participant || (!sameIdentity(participant, snapshot.sender) && !sameIdentity(await resolveIdentity(participant), snapshot.sender))) return
+            }
+            return active() ? snapshot : undefined
+        }
+        if (unsupportedOriginals.has(key)) return
+        // A cache miss is not proof of authorship. Normalize the embedded body,
+        // but never register it as an observed original or an operation target.
+        const claimed = normalizeIdentity(context.participant)
+        if (!claimed) return
+        let identity = await resolveIdentity(claimed)
+        if (!active()) return
+        const fromMe = sameIdentity(identity, account())
+        if (fromMe) identity = account()
+        else if (!group.test(chatId)) {
+            const peer = source.fromMe ? await resolveIdentity({ id: chatId }) : source.sender
+            if (!sameIdentity(identity, peer)) return
+            identity = peer
+        }
+        if (!active()) return
+        // A concurrent upsert may have filled the cache while aliases resolved.
+        if (messages.has(key)) return quotedSnapshot(raw, source, resolveIdentity, active)
+        if (unsupportedOriginals.has(key)) return
+        const body = context.quotedMessage
+        // Never unwrap protected, ephemeral or protocol payloads for fallback.
+        if (body.viewOnceMessage || body.viewOnceMessageV2 || body.viewOnceMessageV2Extension || body.ephemeralMessage || body.protocolMessage) return
+        // Protobuf messages should contain one content variant, plus optional context metadata.
+        if (Object.keys(body).filter(key => key !== 'messageContextInfo' && body[key as keyof typeof body] != null).length !== 1) return
+        const nested = body.documentWithCaptionMessage?.message
+        if (nested && (Object.keys(nested).filter(key => key !== 'messageContextInfo' && nested[key as keyof typeof nested] != null).length !== 1 || !nested.documentMessage)) return
+        const quoted: WAMessage = {
+            key: { id: context.stanzaId, remoteJid: chatId, fromMe,
+                ...(group.test(chatId) ? { participant: identity.id, participantAlt: identity.phone } : {}) },
+            message: body,
+        }
+        const base = { id: context.stanzaId, sender: identity, fromMe }
+        const attachment = nativeMedia(quoted)
+        if (attachment) {
+            if (!safeEmbeddedMedia(quoted)) return { ...base, text: attachment.text }
+            const mediaId = `media-${++mediaSequence}`
+            embeddedMedia.set(mediaId, { chatId, messageId: base.id, raw: quoted })
+            if (embeddedMedia.size > 1024) embeddedMedia.delete(embeddedMedia.keys().next().value!)
+            return { ...base, text: attachment.text, media: { ...attachment.media, id: mediaId } }
+        }
+        switch (getContentType(body)) {
+            case 'conversation': return typeof body.conversation === 'string' ? { ...base, text: body.conversation } : undefined
+            case 'extendedTextMessage': return typeof body.extendedTextMessage?.text === 'string' ? { ...base, text: body.extendedTextMessage.text } : undefined
+        }
     }
 
     function observeSocket(socket: WASocket, active: () => boolean): void {
@@ -103,13 +215,15 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
         const receiver = ingress
         const connected = () => active() && ready === socket ? ingress : undefined
         const resolveIdentity = createIdentityResolver(socket.signalRepository?.lidMapping, canonical)
+        resolveReadyIdentity = resolveIdentity
         const enrich = async <T extends Pick<TransportMessage, 'sender' | 'fromMe'>>(message: T): Promise<T> =>
             message.fromMe ? message : { ...message, sender: await resolveIdentity(message.sender) }
         socket.ev.on('connection.update', update => {
             if (latest !== socket || ingress !== receiver || update.connection !== 'close') return
             if (ready === socket) {
                 ready = undefined
-                messages.clear()
+                resolveReadyIdentity = undefined
+                clearMessages()
                 receiver?.connectionState?.({ state: 'reconnecting' })
             }
         })
@@ -120,21 +234,35 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
                 const batch: TransportMessage[] = []
                 for (const raw of event.messages) {
                     const attachment = nativeMedia(raw)
-                    if (attachment) {
-                        const original = sender(raw.key, account())
-                        if (!original) continue
-                        const source = await enrich(original)
-                        if (connected() !== receiver) return
-                        const mediaId = remember(source.chatId, source.id, raw, true, source.sender)!
-                        batch.push({ ...source, text: attachment.text, media: { ...attachment.media, id: mediaId } })
+                    const address = attachment ? sender(raw.key, account()) : undefined
+                    const original: TransportMessage | undefined = attachment ? (address && { ...address, text: attachment.text }) : normalizeText(raw, account())
+                    if (!original) {
+                        const address = sender(raw.key, account())
+                        if (address) {
+                            const key = messageKey(address.chatId, address.id)
+                            if (!messages.has(key)) {
+                                unsupportedOriginals.add(key)
+                                if (unsupportedOriginals.size > 1024) unsupportedOriginals.delete(unsupportedOriginals.values().next().value!)
+                            }
+                        }
                         continue
                     }
-                    const original = normalizeText(raw, account())
-                    if (!original) continue
-                    const message = await enrich(original)
+                    const source = await enrich(original)
                     if (connected() !== receiver) return
-                    remember(message.chatId, message.id, raw, false, message.sender)
-                    batch.push(message)
+                    const context = messageContext(raw)
+                    const mentions = context?.mentionedJid?.map(canonical).filter((id): id is string => id !== undefined) ?? source.mentions
+                    const quoted = await quotedSnapshot(raw, source, resolveIdentity, () => connected() === receiver)
+                    if (connected() !== receiver) return
+                    const mediaId = remember(source.chatId, source.id, raw, !!attachment, source.sender)
+                    const snapshot: TransportMessageSnapshot = {
+                        id: source.id, sender: source.sender, fromMe: source.fromMe,
+                        text: source.text,
+                        ...(typeof raw.pushName === 'string' ? { pushName: raw.pushName } : {}),
+                        ...(attachment ? { media: { ...attachment.media, id: mediaId! } } : {}),
+                        ...(source.selection ? { selection: source.selection } : {}),
+                    }
+                    messages.get(messageKey(source.chatId, source.id))!.snapshot = snapshot
+                    batch.push({ ...snapshot, chatId: source.chatId, ...(mentions?.length ? { mentions } : {}), ...(quoted ? { quoted } : {}) })
                 }
                 if (batch.length && connected() === receiver) await receiver.receiveBatch(batch)
             } catch (err) { logger.error({ err }, 'Normalized Baileys message delivery failed') }
@@ -187,7 +315,17 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
         const sent = await current.sendMessage(request.chatId, content, original ? { quoted: original } : undefined)
         if (socket() !== current) throw new Error('Baileys connection changed during send')
         if (!sent?.key.id) throw new Error('Baileys did not return a message ID')
-        const mediaId = remember(request.chatId, sent.key.id, sent, hasMedia && !!nativeMedia(sent))
+        const attachment = hasMedia ? nativeMedia(sent) : undefined
+        const address = attachment ? sender(sent.key, account()) : undefined
+        const snapshotSource: TransportMessage | undefined = attachment ? (address && { ...address, text: attachment.text }) : normalizeText(sent, account())
+        const mediaId = remember(request.chatId, sent.key.id, sent, !!attachment, account())
+        if (snapshotSource?.fromMe && snapshotSource.chatId === request.chatId) {
+            messages.get(messageKey(request.chatId, sent.key.id))!.snapshot = {
+                id: snapshotSource.id, sender: account(), fromMe: true,
+                text: snapshotSource.text,
+                ...(attachment ? { media: { ...attachment.media, id: mediaId! } } : {}),
+            }
+        }
         return { id: sent.key.id, ...(mediaId ? { mediaId } : {}) }
     }
 
@@ -224,14 +362,15 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
                             logger.error({ err: error }, 'Baileys account identity validation failed')
                             // Never publish a different account into an active application session.
                             ready = undefined
-                            messages.clear()
+                            resolveReadyIdentity = undefined
+                            clearMessages()
                             receiver.invalidateGroups?.()
                             receiver.connectionState?.({ state: 'failed', code: !discovered ? 'AUTHENTICATION' : 'ACCOUNT_CHANGED' })
                             void connection.disconnect().catch(err => logger.error({ err }, 'Baileys disconnect failed'))
                             return
                         }
                         bot ??= Object.freeze(discovered)
-                        messages.clear()
+                        clearMessages()
                         ready = candidate
                         receiver.invalidateGroups?.()
                         receiver.connectionState?.({ state: 'ready' })
@@ -249,8 +388,9 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
             ingress = undefined
             latest = undefined
             ready = undefined
+            resolveReadyIdentity = undefined
             bot = undefined
-            messages.clear()
+            clearMessages()
             await connection.disconnect(error)
         },
         sendText(request) {
@@ -261,16 +401,20 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
         },
         async downloadMedia(request) {
             const current = socket()
-            const entry = messages.get(messageKey(request.chatId, request.messageId))
-            if (!entry || entry.mediaId !== request.media.id || nativeMedia(entry.raw)?.media.kind !== request.media.kind) {
+            const key = messageKey(request.chatId, request.messageId)
+            const entry = messages.get(key)
+            const observed = entry && entry.mediaId === request.media.id ? entry.raw : undefined
+            const fallback = embeddedMedia.get(request.media.id)
+            const raw = observed ?? (!entry && !unsupportedOriginals.has(key) && fallback?.chatId === request.chatId && fallback.messageId === request.messageId ? fallback.raw : undefined)
+            if (!raw || nativeMedia(raw)?.media.kind !== request.media.kind || (!observed && !safeEmbeddedMedia(raw))) {
                 throw new Error('Baileys media reference is no longer available')
             }
-            const result = await download(entry.raw, request.mode, {}, {
+            const result = await download(raw, request.mode, {}, observed ? {
                 reuploadRequest: current.updateMediaMessage, logger: current.logger,
-            })
-            if (current !== connection.connection) {
+            } : undefined)
+            if (current !== ready || current !== connection.connection) {
                 if (result instanceof Readable) result.destroy()
-                throw new Error('Baileys connection changed during download')
+                throw new TransportError('NOT_READY', 'Baileys connection changed during download')
             }
             return result
         },
@@ -316,15 +460,17 @@ export function createTransport(options: TransportOptions, createSocket: typeof 
             const current = socket()
             const metadata = await current.groupMetadata(chatId)
             if (socket() !== current) throw new Error('Baileys connection changed during metadata request')
-            return { id: metadata.id, subject: metadata.subject, announce: metadata.announce,
-                participants: metadata.participants.map(participant => {
-                    const identity = normalizeIdentity(participant.id, participant.id.endsWith('@lid') ? participant.phoneNumber : participant.lid)
-                    if (!identity || (participant.admin != null && participant.admin !== 'admin' && participant.admin !== 'superadmin')) {
-                        throw new Error('Invalid Baileys group participant')
-                    }
-                    return { ...identity, role: participant.admin ?? 'member' }
-                }),
-            }
+            const resolveIdentity = resolveReadyIdentity
+            const participants = await Promise.all(metadata.participants.map(async (participant): Promise<TransportParticipant> => {
+                const identity = normalizeIdentity(participant.id, participant.id.endsWith('@lid') ? participant.phoneNumber : participant.lid)
+                if (!identity || (participant.admin != null && participant.admin !== 'admin' && participant.admin !== 'superadmin')) {
+                    throw new Error('Invalid Baileys group participant')
+                }
+                const resolved = resolveIdentity ? await resolveIdentity(identity) : identity
+                return { ...resolved, role: participant.admin ?? 'member' }
+            }))
+            if (socket() !== current) throw new TransportError('NOT_READY', 'Baileys connection changed during metadata identity resolution')
+            return { id: metadata.id, subject: metadata.subject, announce: metadata.announce, participants }
         },
     }
 }
