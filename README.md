@@ -4,7 +4,7 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.5 — Baileys adapter stabilization (development prerelease).** No native SDK is
+**2.0.0-alpha.6 — Initial Zapo adapter (development prerelease).** No native SDK is
 required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
 for runnable applications. See [plugin composition](docs/PLUGINS.md) and
 [alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.
@@ -46,14 +46,28 @@ The adapter discovers the account identity automatically after authentication.
 Use `pairing` in adapter options for pairing-code authentication. Credentials
 and native connection configuration stay outside the framework.
 
-| Package | State in alpha.3 |
+| Package | State in alpha.6 |
 | --- | --- |
 | `yabai` | Independent core candidate |
 | `@yabaijs/baileys-adapter` | Extracted normalized implementation; local package |
 | `@yabaijs/memory-adapter` | Offline testing adapter; local package |
 | `@yabaijs/adapter-testkit` | Shared transport conformance suite |
 | `create-yabai` | Project initializer |
-| `@yabaijs/zapo-adapter` | Planned, not implemented |
+| `@yabaijs/zapo-adapter` | Initial text and group metadata implementation; local package |
+
+For Zapo, supply your configured authentication store to the same factory name:
+
+```ts
+import { createTransport } from '@yabaijs/zapo-adapter'
+
+const transport = createTransport({ auth: store, sessionId: 'yabai' })
+await createApp(transport).run()
+```
+
+Here `store` is the native Zapo store configured by the bootstrap. The adapter creates and connects its own WaClient. See the
+[Zapo adapter guide](packages/zapo-adapter/README.md) for a complete SQLite
+example, capability coverage, pairing and live verification. Zapo is an optional
+peer of that adapter; its actual SDK must be installed by the application.
 
 No npm publication is performed by this change.
 
@@ -87,6 +101,7 @@ To pack local releases, build first, then pack individual workspaces:
 npm run build:all
 npm pack --workspace=yabai --ignore-scripts --pack-destination ..
 npm pack --workspace=@yabaijs/baileys-adapter --ignore-scripts --pack-destination ..
+npm pack --workspace=@yabaijs/zapo-adapter --ignore-scripts --pack-destination ..
 ```
 
 Install both tarballs into a separate application. The core tarball never requires

@@ -8,7 +8,7 @@ const root = read('package.json')
 const lock = read('package-lock.json')
 const core = read('packages/yabai/package.json')
 const native = read('packages/baileys-adapter/package.json')
-const workspaces = ['packages/yabai', 'packages/memory-adapter', 'packages/baileys-adapter', 'packages/adapter-testkit', 'packages/create-yabai']
+const workspaces = ['packages/yabai', 'packages/memory-adapter', 'packages/baileys-adapter', 'packages/adapter-testkit', 'packages/create-yabai', 'packages/zapo-adapter']
 
 test('workspace root is private and each public package has a locked local link', () => {
     assert.equal(root.private, true)
@@ -29,7 +29,7 @@ test('workspace root is private and each public package has a locked local link'
 })
 
 test('native libraries are owned exclusively by adapters', () => {
-    for (const path of ['package.json', ...workspaces.filter(path => path !== 'packages/baileys-adapter').map(path => path + '/package.json')]) {
+    for (const path of ['package.json', ...workspaces.filter(path => !['packages/baileys-adapter', 'packages/zapo-adapter'].includes(path)).map(path => path + '/package.json')]) {
         const pkg = read(path)
         for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
             for (const name of Object.keys(pkg[field] ?? {})) {
@@ -38,6 +38,7 @@ test('native libraries are owned exclusively by adapters', () => {
         }
     }
     assert.equal(native.peerDependencies.baileys, '7.3.0')
+    assert.equal(read('packages/zapo-adapter/package.json').peerDependencies['zapo-js'], '1.14.0')
     assert.equal(core.name, 'yabai')
 })
 
@@ -50,7 +51,7 @@ function* sources(dir) {
 }
 
 test('core and adapter source boundaries do not use cross-package private paths', () => {
-    for (const dir of ['packages/yabai/src', 'packages/baileys-adapter/src', 'packages/memory-adapter/src']) {
+    for (const dir of ['packages/yabai/src', 'packages/baileys-adapter/src', 'packages/memory-adapter/src', 'packages/zapo-adapter/src']) {
         for (const path of sources(dir)) {
             const source = readFileSync(path, 'utf8')
             // Workspace resolution must use package exports, never paths into another workspace.

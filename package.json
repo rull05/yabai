@@ -1,6 +1,6 @@
 {
   "name": "yabai-workspace",
-  "version": "2.0.0-alpha.5",
+  "version": "2.0.0-alpha.6",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -8,7 +8,8 @@
     "packages/memory-adapter",
     "packages/baileys-adapter",
     "packages/adapter-testkit",
-    "packages/create-yabai"
+    "packages/create-yabai",
+    "packages/zapo-adapter"
   ],
   "scripts": {
     "build": "npm run build --workspace=yabai",
@@ -38,9 +39,12 @@
     "test:core": "tsc -p tsconfig.core.json && node tests/core-declarations.mjs",
     "build:adapter-memory": "npm run build --workspace=@yabaijs/memory-adapter",
     "build:adapter-baileys": "npm run build --workspace=@yabaijs/baileys-adapter",
-    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && node --test tests/adapter-sdk.test.mjs packages/baileys-adapter/tests/*.test.mjs && node tests/adapter-sdk-pack-smoke.mjs",
-    "build:all": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys",
-    "test:workspace": "node --test tests/workspace.test.mjs"
+    "test:adapter-sdk": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && npm run build:adapter-zapo && node --test tests/adapter-sdk.test.mjs packages/baileys-adapter/tests/*.test.mjs packages/zapo-adapter/tests/*.test.mjs && node tests/adapter-sdk-pack-smoke.mjs",
+    "build:all": "npm run build && npm run build:adapter-memory && npm run build:adapter-baileys && npm run build:adapter-zapo",
+    "test:workspace": "node --test tests/workspace.test.mjs",
+    "build:adapter-zapo": "npm run build --workspace=@yabaijs/zapo-adapter",
+    "test:adapter-zapo": "npm run build && npm run build:adapter-zapo && node --test packages/zapo-adapter/tests/*.test.mjs",
+    "test:adapter-zapo-native-types": "tsc --module nodenext --target es2022 --strict --skipLibCheck --noEmit --types node packages/zapo-adapter/tests/types/native.ts"
   },
   "devDependencies": {
     "@types/node": "^26.1.2",
