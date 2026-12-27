@@ -17,6 +17,10 @@ try {
     const core = pack('./packages/yabai')
     const memory = pack('./packages/memory-adapter')
     const native = pack('./packages/baileys-adapter')
+    const zapo = pack('./packages/zapo-adapter')
+    assert.ok(zapo.files.some(file => file.path === 'dist/index.d.ts'))
+    assert.ok(zapo.files.some(file => file.path === 'dist/index.js'))
+    assert.ok(zapo.files.every(file => !file.path.startsWith('src/')))
     const kit = pack('./packages/adapter-testkit')
     assert.ok(kit.files.some(file => file.path === 'index.d.mts'))
     assert.ok(kit.files.some(file => file.path === 'index.mjs'))
@@ -34,17 +38,21 @@ try {
             yabai: 'file:' + core.filename,
             [memory.name]: 'file:' + memory.filename,
             [kit.name]: 'file:' + kit.filename,
+            [zapo.name]: 'file:' + zapo.filename,
             '@types/node': manifest.devDependencies['@types/node'],
         },
     }))
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund'], consumer)
     await writeFile(join(consumer, 'smoke.mjs'), `
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
+import { EventEmitter } from 'node:events'
+import { setImmediate as tick } from 'node:timers/promises'
+import { createTransport } from '@yabaijs/zapo-adapter'
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 import { Yabai } from 'yabai'
 const require = createRequire(import.meta.url)
-for (const dependency of ['baileys', 'fluent-ffmpeg']) {
+for (const dependency of ['baileys', 'zapo-js', 'fluent-ffmpeg']) {
     assert.throws(() => require.resolve(dependency), { code: 'MODULE_NOT_FOUND' })
 }
 const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
@@ -55,6 +63,29 @@ try {
     await adapter.receive({ id: 'in', sender: { id: '1@lid' }, chatId: '1@lid', text: '!ping' })
     assert.equal(adapter.drainOutbox()[0].text, 'pong')
 } finally { await app.stop() }
+const client = Object.assign(new EventEmitter(), {
+    getState: () => ({ connected: false }),
+    getCredentials: () => ({ meJid: '9@s.whatsapp.net', meLid: '99@lid' }),
+    async connect() { this.emit('connection', { status: 'open', reason: 'connected', isLogout: false }) },
+    async disconnect() {},
+    auth: { async requestPairingCode() { return 'ABCD1234' } },
+    message: { async send(chatId, body) { sent.push({ chatId, ...body }); return { id: 'sent' } } },
+    group: { async queryGroupMetadata() { throw new Error('unexpected group lookup') } },
+})
+const sent = []
+const auth = { fixtureClient: client, session() {}, async destroyCaches() {}, async destroy() { throw new Error('caller owns store') } }
+const fakeSdk = 'data:text/javascript,' + encodeURIComponent('export class WaClient { constructor({ store }) { return store.fixtureClient } }')
+registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier === 'zapo-js' ? fakeSdk : specifier, context)
+} })
+const zapoApp = new Yabai({ transport: createTransport({ auth }) }).usePrefix('!').use(ping)
+await zapoApp.run()
+try {
+    await tick()
+    client.emit('message', { key: { id: 'in', remoteJid: '1@s.whatsapp.net', remoteJidAlt: '11@lid', fromMe: false, isBroadcast: false, isNewsletter: false }, message: { conversation: '!ping' } })
+    for (let i = 0; i < 100 && sent.length === 0; i++) await tick()
+    assert.deepEqual(sent, [{ chatId: '1@s.whatsapp.net', type: 'text', text: 'pong' }])
+} finally { await zapoApp.stop() }
 `)
     run(process.execPath, ['smoke.mjs'], consumer)
     await writeFile(join(consumer, 'conformance.mjs'), `
@@ -71,6 +102,9 @@ testTransportConformance('packed memory adapter', () => {
     await writeFile(join(consumer, 'smoke.ts'), `
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 import { Yabai, t, type TransportAdapter } from 'yabai'
+import { createTransport, type ZapoAuthStore } from '@yabaijs/zapo-adapter'
+declare const zapoAuth: ZapoAuthStore
+export const zapoTransport = createTransport({ auth: zapoAuth })
 import { testTransportConformance, type TransportFixture } from '@yabaijs/adapter-testkit'
 const fixture = (): TransportFixture => {
     const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
@@ -108,7 +142,7 @@ export const downstream = new Yabai({ transport: adapter }).use(plugin)
 const count: number = app.store.count
 `)
     run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'downstream.ts'], consumer)
-    console.log('Packed memory adapter and core ran and emitted consumer types without Baileys or fluent-ffmpeg')
+    console.log('Packed memory and Zapo adapters ran with core and emitted consumer types without native SDKs or fluent-ffmpeg')
     const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/baileys-adapter/package.json'), 'utf8'))
     const baileys = adapterManifest.peerDependencies.baileys
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund',

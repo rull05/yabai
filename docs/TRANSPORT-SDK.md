@@ -1,4 +1,4 @@
-# Transport SDK (alpha.5)
+# Transport SDK (alpha.6)
 
 Implement `TransportAdapter` from `yabai/transport`. Export a factory named
 `createTransport` and an adapter-specific `TransportOptions` interface. The
@@ -52,3 +52,7 @@ incoming messages, reactions and group metadata (within the per-socket lookup bu
 
 Run `npm run test:adapter-sdk` and use `@yabaijs/adapter-testkit` to verify a
 new implementation before publishing. Live protocol tests are separate.
+
+The [Zapo adapter guide](../packages/zapo-adapter/README.md) describes the initial
+Zapo client integration. Its intentionally smaller capability set must not be
+confused with full Baileys parity.
