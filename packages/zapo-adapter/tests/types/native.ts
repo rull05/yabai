@@ -1,4 +1,4 @@
-// Opt-in test against the actual installed Zapo SDK, not a simulated declaration.
+// Compile against the actual installed Zapo SDK, not a simulated declaration.
 import { WaClient, ConsoleLogger, type WaStore } from 'zapo-js'
 import { createTransport, type ZapoClient, type ZapoAuthStore } from '@yabaijs/zapo-adapter'
 import type { TransportAdapter } from 'yabai/transport'

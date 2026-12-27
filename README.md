@@ -4,7 +4,7 @@ A type-safe WhatsApp application framework with declarative commands, plugins,
 Prism context inference, compiled execution, conversations and interchangeable
 WhatsApp adapters.
 
-**2.0.0-alpha.6.1 — Initial Zapo adapter (development prerelease).** No native SDK is
+**2.0.0-alpha.6.2 — Initial Zapo adapter (development prerelease).** No native SDK is
 required by `yabai`. Use `new Yabai()` for plugins and `new Yabai({ transport })`
 for runnable applications. See [plugin composition](docs/PLUGINS.md) and
 [alpha.1 migration and verification](docs/V2-ALPHA-1.md) for the core independence changes.
@@ -66,8 +66,7 @@ await createApp(transport).run()
 
 Here `store` is the native Zapo store configured by the bootstrap. The adapter creates and connects its own WaClient. See the
 [Zapo adapter guide](packages/zapo-adapter/README.md) for a complete SQLite
-example, capability coverage, pairing and live verification. Zapo is an optional
-peer of that adapter; its actual SDK must be installed by the application.
+example, capability coverage, pairing and live verification. Zapo is a required peer of its adapter, not a dependency of Yabai.
 
 No npm publication is performed by this change.
 

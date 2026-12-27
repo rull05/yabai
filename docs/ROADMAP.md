@@ -42,7 +42,21 @@ Prefer explicit composition, bounded caches, minimal dependencies, stable runtim
 | 1.18.4 | [Refinement: connection lifecycle](CONNECTION-LIFECYCLE.md) (candidate) | Single reconnect owner, terminal status handling, serialized credential writes, startup rollback and diagnostics |
 | 2.0.0 | Stable application framework | End-to-end typed example applications, full documentation, adapter integrations, compiler equivalence, reproducible releases |
 
-Versions are milestones, not dates. Yabai is WhatsApp-focused. Alternative WhatsApp libraries are future adapters after v2.0.0 and require their own integration tests; Whatsmeow needs an explicit Go bridge. Define transport seams during earlier milestones, not just during extraction.
+### Native adapter milestones
+
+Yabai consumes only its public TransportAdapter contract. Each native adapter
+creates its own client with user-selected auth, translates its SDK's events and
+operations, and exposes supported operations through transport capabilities.
+There is no shared WhatsApp engine or adapter-name dispatch in core.
+
+| Milestone | Objective |
+|---|---|
+| alpha.6.2 | Stabilize Zapo group messaging |
+| alpha.6.3 | Use official SDK types at the native adapter boundary |
+| alpha.7 | Map and implement equivalent messaging operations |
+| alpha.8 | Verify shared behavior with cross-adapter conformance tests |
+| beta.1 | Stabilize the public transport contract |
+| v2.0.0 | Release an independent, production-ready framework |
 
 ## Architecture direction
 

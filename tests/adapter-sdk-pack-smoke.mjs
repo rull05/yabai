@@ -28,7 +28,7 @@ try {
     assert.ok(memory.files.some(file => file.path === 'dist/index.d.ts'))
     assert.ok(memory.files.some(file => file.path === 'LICENSE'))
     assert.ok(memory.files.every(file => !file.path.startsWith('src/')))
-    assert.ok(native.files.some(file => file.path === 'dist/baileys/normalized.d.ts'))
+    assert.ok(native.files.some(file => file.path === 'dist/index.d.ts'))
     assert.ok(native.files.some(file => file.path === 'LICENSE'))
     assert.ok(native.files.every(file => !/^dist\/(conversation|command|transport|yabai|baileys\/adapter)/.test(file.path)))
     const manifest = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'))
@@ -38,17 +38,18 @@ try {
             yabai: 'file:' + core.filename,
             [memory.name]: 'file:' + memory.filename,
             [kit.name]: 'file:' + kit.filename,
-            [zapo.name]: 'file:' + zapo.filename,
             '@types/node': manifest.devDependencies['@types/node'],
         },
     }))
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund'], consumer)
+    await writeFile(join(consumer, 'ping.mjs'), `
+import { Yabai } from 'yabai'
+export const ping = new Yabai().command('ping', c => c.action('pong'))
+`)
     await writeFile(join(consumer, 'smoke.mjs'), `
 import assert from 'node:assert/strict'
-import { createRequire, registerHooks } from 'node:module'
-import { EventEmitter } from 'node:events'
-import { setImmediate as tick } from 'node:timers/promises'
-import { createTransport } from '@yabaijs/zapo-adapter'
+import { ping } from './ping.mjs'
+import { createRequire } from 'node:module'
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 import { Yabai } from 'yabai'
 const require = createRequire(import.meta.url)
@@ -56,36 +57,12 @@ for (const dependency of ['baileys', 'zapo-js', 'fluent-ffmpeg']) {
     assert.throws(() => require.resolve(dependency), { code: 'MODULE_NOT_FOUND' })
 }
 const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
-const ping = new Yabai().command('ping', c => c.action('pong'))
 const app = new Yabai({ transport: adapter }).usePrefix('!').use(ping)
 await app.run()
 try {
     await adapter.receive({ id: 'in', sender: { id: '1@lid' }, chatId: '1@lid', text: '!ping' })
     assert.equal(adapter.drainOutbox()[0].text, 'pong')
 } finally { await app.stop() }
-const client = Object.assign(new EventEmitter(), {
-    getState: () => ({ connected: false }),
-    getCredentials: () => ({ meJid: '9@s.whatsapp.net', meLid: '99@lid' }),
-    async connect() { this.emit('connection', { status: 'open', reason: 'connected', isLogout: false }) },
-    async disconnect() {},
-    auth: { async requestPairingCode() { return 'ABCD1234' } },
-    message: { async send(chatId, body) { sent.push({ chatId, ...body }); return { id: 'sent' } } },
-    group: { async queryGroupMetadata() { throw new Error('unexpected group lookup') } },
-})
-const sent = []
-const auth = { fixtureClient: client, session() {}, async destroyCaches() {}, async destroy() { throw new Error('caller owns store') } }
-const fakeSdk = 'data:text/javascript,' + encodeURIComponent('export class WaClient { constructor({ store }) { return store.fixtureClient } }')
-registerHooks({ resolve(specifier, context, nextResolve) {
-    return nextResolve(specifier === 'zapo-js' ? fakeSdk : specifier, context)
-} })
-const zapoApp = new Yabai({ transport: createTransport({ auth }) }).usePrefix('!').use(ping)
-await zapoApp.run()
-try {
-    await tick()
-    client.emit('message', { key: { id: 'in', remoteJid: '1@s.whatsapp.net', remoteJidAlt: '11@lid', fromMe: false, isBroadcast: false, isNewsletter: false }, message: { conversation: '!ping' } })
-    for (let i = 0; i < 100 && sent.length === 0; i++) await tick()
-    assert.deepEqual(sent, [{ chatId: '1@s.whatsapp.net', type: 'text', text: 'pong' }])
-} finally { await zapoApp.stop() }
 `)
     run(process.execPath, ['smoke.mjs'], consumer)
     await writeFile(join(consumer, 'conformance.mjs'), `
@@ -102,9 +79,6 @@ testTransportConformance('packed memory adapter', () => {
     await writeFile(join(consumer, 'smoke.ts'), `
 import { MemoryAdapter } from '@yabaijs/memory-adapter'
 import { Yabai, t, type TransportAdapter } from 'yabai'
-import { createTransport, type ZapoAuthStore } from '@yabaijs/zapo-adapter'
-declare const zapoAuth: ZapoAuthStore
-export const zapoTransport = createTransport({ auth: zapoAuth })
 import { testTransportConformance, type TransportFixture } from '@yabaijs/adapter-testkit'
 const fixture = (): TransportFixture => {
     const adapter = new MemoryAdapter({ identity: { id: '9@lid' } })
@@ -142,7 +116,49 @@ export const downstream = new Yabai({ transport: adapter }).use(plugin)
 const count: number = app.store.count
 `)
     run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node', '--declaration', '--emitDeclarationOnly', 'downstream.ts'], consumer)
-    console.log('Packed memory and Zapo adapters ran with core and emitted consumer types without native SDKs or fluent-ffmpeg')
+    console.log('Packed memory adapter and core ran without native SDKs or fluent-ffmpeg')
+    run(npm, ['install', '--ignore-scripts', '--no-audit', '--no-fund', 'file:' + zapo.filename], consumer)
+    await writeFile(join(consumer, 'zapo.mjs'), `
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { registerHooks } from 'node:module'
+import { setImmediate as tick } from 'node:timers/promises'
+import { createTransport } from '@yabaijs/zapo-adapter'
+import { Yabai } from 'yabai'
+import { ping } from './ping.mjs'
+const client = Object.assign(new EventEmitter(), {
+    getState: () => ({ connected: false }),
+    getCredentials: () => ({ meJid: '9@s.whatsapp.net', meLid: '99@lid' }),
+    async connect() { this.emit('connection', { status: 'open', reason: 'connected', isLogout: false }) },
+    async disconnect() {},
+    auth: { async requestPairingCode() { return 'ABCD1234' } },
+    message: { async send(chatId, body, options) { sent.push({ chatId, ...body, quoteId: options.quote.id }); return { id: 'sent' } } },
+    group: { async queryGroupMetadata() { throw new Error('unexpected group lookup') } },
+})
+const sent = []
+const auth = { fixtureClient: client, session() {}, async destroyCaches() {}, async destroy() { throw new Error('caller owns store') } }
+const fakeSdk = 'data:text/javascript,' + encodeURIComponent('export { createNoopLogger } from ' + JSON.stringify(import.meta.resolve('zapo-js')) + '; export class WaClient { constructor({ store }) { return store.fixtureClient } }')
+registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier === 'zapo-js' ? fakeSdk : specifier, context)
+} })
+const zapoApp = new Yabai({ transport: createTransport({ auth }) }).usePrefix('!').use(ping)
+await zapoApp.run()
+try {
+    await tick()
+    client.emit('message', { key: { id: 'in', remoteJid: '1@s.whatsapp.net', remoteJidAlt: '11@lid', fromMe: false, isBroadcast: false, isNewsletter: false }, message: { conversation: '!ping' } })
+    for (let i = 0; i < 100 && sent.length === 0; i++) await tick()
+    assert.deepEqual(sent, [{ chatId: '1@s.whatsapp.net', type: 'text', text: 'pong', quoteId: 'in' }])
+} finally { await zapoApp.stop() }
+`)
+    run(process.execPath, ['zapo.mjs'], consumer)
+    await writeFile(join(consumer, 'zapo.ts'), `
+import type { WaStore } from 'zapo-js'
+import { createTransport } from '@yabaijs/zapo-adapter'
+declare const auth: WaStore
+export const transport = createTransport({ auth })
+`)
+    run(tsc, ['--module', 'nodenext', '--strict', '--target', 'es2022', '--types', 'node',
+        '--skipLibCheck', '--declaration', '--emitDeclarationOnly', 'zapo.ts'], consumer)
     const adapterManifest = JSON.parse(await readFile(join(workspace, 'packages/baileys-adapter/package.json'), 'utf8'))
     const baileys = adapterManifest.peerDependencies.baileys
     run(npm, ['install', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund',
@@ -153,7 +169,13 @@ import { EventEmitter } from 'node:events'
 import { registerHooks } from 'node:module'
 import { setImmediate as tick } from 'node:timers/promises'
 
+import { ping } from './ping.mjs'
+
+const sdk = import.meta.resolve('baileys')
+const fixtureSdk = 'data:text/javascript,' + encodeURIComponent('export * from ' + JSON.stringify(sdk) +
+    '; export default config => Object.assign(globalThis.fixtureSocket, { logger: config.logger })')
 registerHooks({ resolve(specifier, context, nextResolve) {
+    if (specifier === 'baileys') return nextResolve(fixtureSdk, context)
     if (specifier.startsWith('yabai/') && specifier !== 'yabai/transport') {
         throw new Error('Unexpected Yabai subpath: ' + specifier)
     }
@@ -165,7 +187,7 @@ assert.equal(typeof createTransport, 'function')
 assert.equal('createBaileysTransport' in nativeAdapter, false)
 const { Yabai } = await import('yabai')
 let sent
-const socket = {
+const socket = globalThis.fixtureSocket = {
     ev: new EventEmitter(),
     ws: new EventEmitter(),
     user: { id: '9@s.whatsapp.net' },
@@ -178,8 +200,7 @@ const socket = {
 const adapter = createTransport({
     auth: { state: { creds: {}, keys: {} }, async saveCreds() {} },
     startupTimeout: 1000,
-}, config => Object.assign(socket, { logger: config.logger }))
-const ping = new Yabai().command('ping', c => c.action('pong'))
+})
 const app = new Yabai({ transport: adapter }).usePrefix('!').use(ping)
 const started = app.run()
 await tick()

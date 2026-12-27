@@ -1,6 +1,6 @@
 # @yabaijs/zapo-adapter
 
-Initial Zapo transport for Yabai 2.0.0-alpha.6.1, developed against the Zapo
+Initial Zapo transport for Yabai 2.0.0-alpha.6.2, developed against the Zapo
 1.14.0 source. The package accepts a user-configured Zapo store and creates its own `WaClient`
 when started. It does not import Baileys or destroy your store.
 Only the bootstrap is adapter-specific; the application stays portable.
@@ -57,7 +57,13 @@ final shutdown if they no longer need it.
   `auth_pairing_required` event, ignores QR rotations after issuing a code, and
   honors native pairing refresh requests without overlapping requests.
 - Private and group text, incoming/outgoing sender aliases when present in
-  credentials or the native message key, mentions, and display name.
+  credentials, the native message key or native group sender attributes, mentions, and display name.
+  Sender-key distribution sidecars and decoder metadata are excluded from
+  content classification; control-only and protected payloads remain unsupported.
+- Text commands and replies work in disappearing-message chats, including text in ephemeral envelopes. Expired inbound originals cannot be used for cached replies. The SDK manages the outgoing chat timer.
+- Ordinary image, video, audio, sticker and document attachments are available on demand as a buffer or stream, including same-chat quotes. Receiving an attachment does not download it.
+- Send media from a buffer, readable stream, local file or HTTP(S) URL. Zapo handles upload and delivery.
+- Incoming image, video and document captions route as message text with media metadata. Text replies quote the observed native media without downloading it.
 - Text send and reply to observed text originals. A bounded chat-scoped cache
   supplies the native quote reference. An embedded text quote is readable after
   a cache miss but is not a verified original or a send/mutation target.
@@ -67,17 +73,15 @@ final shutdown if they no longer need it.
   close, explicitly stop and restart the application with its saved store.
 - `sender.id` is always available; `jid`, `lid`, and `pn` are available when
   native identifiers allow it. No active PN/LID lookup or invented mapping.
-- Media send/download, media quotes, mutation, forwarding, interactive messages,
-  group administration, disappearing/view-once content, and full native
+- Mutation, forwarding, interactive messages,
+  group administration, view-once content, and full native
   reconnection handling are not implemented in this milestone.
 
-`inspectTransport` advertises only `text` and `groupMetadata`. Inbound reactions
+`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload` and `groupMetadata`. Inbound reactions
 and text quotes are features of normalized ingress rather than outbound capability
-flags. Native client and store integration use structural interfaces checked by the
-opt-in native type test. The adapter lazily imports Zapo during startup; builds
-and fixture tests do not need the native SDK.
-The optional peer declares the tested SDK version; a real connection needs a
-separate SDK installation. No native SDK dependency is introduced into core.
+flags. The adapter compiles against the official
+`zapo-js@1.14.0` client, events, logger and store types and loads the SDK on
+startup. Install the SDK to build or use this adapter; core does not require it.
 
 ## Verification
 
@@ -88,7 +92,18 @@ npm run test:adapter-zapo
 npm run test:adapter-sdk
 ```
 
-With `zapo-js@1.14.0` installed in the development workspace, additionally run
-`npm run test:adapter-zapo-native-types` after building the adapter. Live test
+Both commands check compatibility with the installed SDK declarations. Live test
 with `!ping` from another account, reply to a text, and inspect sender identity.
 Verify owner guards using the full JID or bare PN and check a group command.
+
+### Diagnosing group commands
+
+Enable `logger: new ConsoleLogger('debug')` in `createTransport` and a
+separate Pino logger with `app.useLogger(pino({ level: 'debug' }))`. The adapter
+emits `Zapo adapter ingress` debug events with a reason and group flag, without
+logging raw messages, identifiers or authentication data in those events. The
+native SDK and application loggers can include sensitive information; keep debug
+logs private. A `text accepted for dispatch` event means the adapter passed text
+to Yabai, not that a command matched or its guard passed. A missing sender alias
+can still prevent group participant resolution or an owner guard from succeeding;
+no phone number is inferred from a LID.

@@ -1,88 +1,25 @@
+import { Readable } from 'node:stream'
+import type { ReadableStream as NodeWebStream } from 'node:stream/web'
+import { fileURLToPath } from 'node:url'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportAdapter, TransportIdentity, TransportIngress, TransportMessage, TransportMessageSnapshot, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMedia, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
 
-/** Structural subset of Zapo 1.14 used internally by the adapter. */
-export interface ZapoMessageKey {
-    readonly id: string
-    readonly remoteJid: string
-    readonly fromMe: boolean
-    readonly participant?: string
-    readonly remoteJidAlt?: string
-    readonly participantAlt?: string
-    readonly isBroadcast: boolean
-    readonly isNewsletter: boolean
-}
-export interface ZapoMessageEvent {
-    readonly key: ZapoMessageKey
-    readonly message?: unknown
-    readonly pushName?: string
-    readonly expirationSeconds?: number
-}
-export interface ZapoGroupParticipant {
-    readonly jid?: string
-    readonly lid?: string
-    readonly lidJid?: string
-    readonly phoneNumber?: string
-    readonly phoneJid?: string
-    readonly isAdmin?: boolean
-    readonly isSuperAdmin?: boolean
-}
-export interface ZapoEvents {
-    connection: (event: { readonly status: 'open' | 'close'; readonly reason: string; readonly isLogout: boolean }) => void
-    auth_qr: (event: { readonly qr: string; readonly ttlMs: number }) => void
-    auth_pairing_required: (event: { readonly forceManual: boolean }) => void
-    message: (event: ZapoMessageEvent) => void
-    group: (event: { readonly groupJid?: string; readonly action: string; readonly participants?: readonly ZapoGroupParticipant[] }) => void
-}
-export interface ZapoTextBody {
-    readonly conversation: string
-}
-export interface ZapoSendOptions {
-    readonly contextInfo?: { readonly mentionedJids: readonly string[] }
-    readonly quote?: { readonly id: string; readonly remoteJid: string; readonly participant: string; readonly message: ZapoTextBody }
-}
-export interface ZapoClient {
-    on(event: 'connection', listener: ZapoEvents['connection']): unknown
-    on(event: 'auth_qr', listener: ZapoEvents['auth_qr']): unknown
-    on(event: 'auth_pairing_required', listener: ZapoEvents['auth_pairing_required']): unknown
-    on(event: 'message', listener: ZapoEvents['message']): unknown
-    on(event: 'group', listener: ZapoEvents['group']): unknown
-    off(event: 'connection', listener: ZapoEvents['connection']): unknown
-    off(event: 'auth_qr', listener: ZapoEvents['auth_qr']): unknown
-    off(event: 'auth_pairing_required', listener: ZapoEvents['auth_pairing_required']): unknown
-    off(event: 'message', listener: ZapoEvents['message']): unknown
-    off(event: 'group', listener: ZapoEvents['group']): unknown
-    connect(): Promise<void>
-    disconnect(): Promise<void>
-    getState(): { readonly connected: boolean }
-    getCredentials(): { readonly meJid?: string; readonly meLid?: string } | null
-    readonly auth: { requestPairingCode(number: string): Promise<string> }
-    readonly message: { send(to: string, content: { readonly type: 'text'; readonly text: string }, options?: ZapoSendOptions): Promise<{ readonly id: string; readonly ack?: { readonly error?: number } }> }
-    readonly group: { queryGroupMetadata(jid: string): Promise<{ readonly jid: string; readonly subject: string; readonly announce: boolean; readonly participants: readonly ZapoGroupParticipant[] }> }
-}
-/** User-owned store returned by Zapo createStore(). Session contents stay native. */
-export interface ZapoAuthStore {
-    session(sessionId: string): unknown
-    destroyCaches(): Promise<void>
-    destroy(): Promise<void>
-}
-/** Structural Zapo logger: matches the native SDK's message-first logger API. */
-export type ZapoLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error'
-export interface ZapoLogger {
-    readonly level: ZapoLogLevel
-    trace(message: string, context?: Readonly<Record<string, unknown>>): void
-    debug(message: string, context?: Readonly<Record<string, unknown>>): void
-    info(message: string, context?: Readonly<Record<string, unknown>>): void
-    warn(message: string, context?: Readonly<Record<string, unknown>>): void
-    error(message: string, context?: Readonly<Record<string, unknown>>): void
-    child(bindings: Readonly<Record<string, unknown>>, options?: { readonly level?: ZapoLogLevel }): ZapoLogger
-}
-function noop(): void {}
-// Zapo has no silent level; use its highest level and discard every record.
-const silentLogger: ZapoLogger = Object.freeze({
-    level: 'error', trace: noop, debug: noop, info: noop, warn: noop, error: noop,
-    child: () => silentLogger,
-})
+import type {
+    Logger, LogLevel, Proto, WaClient, WaClientEventMap, WaGroupEventParticipant,
+    WaGroupParticipant, WaIncomingMessageEvent, WaIncomingMessageKey, WaSendMessageOptions, WaStore,
+} from 'zapo-js'
+
+// Retain the adapter's type export names, backed by the SDK declarations.
+export type ZapoMessageKey = WaIncomingMessageKey
+export type ZapoMessageEvent = WaIncomingMessageEvent
+export type ZapoGroupParticipant = WaGroupParticipant | WaGroupEventParticipant
+export type ZapoEvents = WaClientEventMap
+export type ZapoTextBody = Required<Pick<Proto.IMessage, 'conversation'>>
+export type ZapoSendOptions = WaSendMessageOptions
+export type ZapoClient = WaClient
+export type ZapoAuthStore = WaStore
+export type ZapoLogLevel = LogLevel
+export type ZapoLogger = Logger
 export interface TransportOptions {
     /** Native Zapo logger. Silent unless explicitly supplied. */
     readonly logger?: ZapoLogger
@@ -100,10 +37,6 @@ export interface TransportOptions {
 
 // Prevent two active native clients from using the same store/session object.
 const owners = new WeakMap<ZapoAuthStore, Set<string>>()
-// The SDK remains an optional peer for SDK-free builds and fixture tests.
-// Its constructor and the actual WaStore are checked by the native type test.
-const nativePackage = 'zapo-js'
-type NativeConstructor = new (options: { store: ZapoAuthStore; sessionId: string }, logger: ZapoLogger) => ZapoClient
 const group = /^\d+(?:-\d+)?@g\.us$/
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\x00-\x1f\x7f]/.test(id)
 function canonical(value: unknown): string | undefined {
@@ -129,32 +62,82 @@ function same(a: TransportIdentity, b: TransportIdentity): boolean {
     if ((al && bl && al !== bl) || (ap && bp && ap !== bp)) return false
     return !!((al && al === bl) || (ap && ap === bp))
 }
-function record(value: unknown): Record<string, unknown> | undefined {
-    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+// Native Zapo processes sender-key distribution before emitting the message.
+// These protocol sidecars are not user-visible content; never unwrap protected envelopes.
+function contentVariants(body: Proto.IMessage): string[] {
+    return Object.entries(body).filter(([k, value]) => k !== 'messageContextInfo' && k !== '$unknowns' &&
+        k !== '$$unknownFieldCount' && k !== 'senderKeyDistributionMessage' &&
+        k !== 'fastRatchetKeySenderKeyDistributionMessage' && value != null).map(([k]) => k)
 }
-function textBody(value: unknown): { text: string; context?: Record<string, unknown> } | undefined {
-    const body = record(value)
-    if (!body) return
-    // Do not unwrap protected, disappearing or protocol payloads. Zapo's proto
-    // decoder may include $unknowns and messageContextInfo alongside content.
-    const variants = Object.keys(body).filter(k => k !== 'messageContextInfo' && k !== '$unknowns' && body[k] != null)
+interface InboundContent {
+    text: string
+    context?: Proto.IContextInfo
+    media?: TransportMedia
+    nativeMedia?: Proto.IMessage
+}
+function messageContent(body: Proto.IMessage | null | undefined, messageId: string): InboundContent | undefined {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return
+    const variants = contentVariants(body)
     if (variants.length !== 1) return
     if (variants[0] === 'conversation' && typeof body.conversation === 'string') return { text: body.conversation }
-    const extended = variants[0] === 'extendedTextMessage' ? record(body.extendedTextMessage) : undefined
-    if (extended && typeof extended.text === 'string') return { text: extended.text, context: record(extended.contextInfo) }
-}
-function participant(p: ZapoGroupParticipant): TransportIdentity | undefined {
-    // Group metadata uses PN JIDs in phoneNumber (not bare digits).
-    return identity(p.jid, p.lid, p.lidJid, p.phoneNumber, p.phoneJid)
+    const extended = variants[0] === 'extendedTextMessage' ? body.extendedTextMessage : undefined
+    if (extended && typeof extended.text === 'string') return { text: extended.text, context: extended.contextInfo ?? undefined }
+    let kind: TransportMedia['kind']
+    let part
+    let nativeMedia: Proto.IMessage
+    switch (variants[0]) {
+        case 'imageMessage':
+            kind = 'image'
+            part = body.imageMessage
+            nativeMedia = { imageMessage: part }
+            break
+        case 'videoMessage':
+            kind = 'video'
+            part = body.videoMessage
+            nativeMedia = { videoMessage: part }
+            break
+        case 'documentWithCaptionMessage': {
+            const inner = body.documentWithCaptionMessage?.message
+            if (!inner || contentVariants(inner).length !== 1 || !inner.documentMessage) return
+            kind = 'document'
+            part = inner.documentMessage
+            nativeMedia = { documentWithCaptionMessage: body.documentWithCaptionMessage }
+            break
+        }
+        case 'audioMessage':
+            kind = 'audio'
+            part = body.audioMessage
+            nativeMedia = { audioMessage: part }
+            break
+        case 'stickerMessage':
+            kind = 'sticker'
+            part = body.stickerMessage
+            nativeMedia = { stickerMessage: part }
+            break
+        case 'documentMessage':
+            kind = 'document'
+            part = body.documentMessage
+            nativeMedia = { documentMessage: part }
+            break
+        default: return
+    }
+    if (!part || ('viewOnce' in part && part.viewOnce)) return
+    const media: TransportMedia = { id: messageId, kind, mimetype: part.mimetype ?? undefined,
+        ...('isAnimated' in part && typeof part.isAnimated === 'boolean' ? { animated: part.isAnimated } : {}),
+        ...('fileName' in part && typeof part.fileName === 'string' ? { fileName: part.fileName } : {}) }
+    return { text: 'caption' in part && typeof part.caption === 'string' ? part.caption : '', media, nativeMedia, context: part.contextInfo ?? undefined }
 }
 interface Observed {
     readonly snapshot: TransportMessageSnapshot
+    readonly expiresAt?: number
+    readonly nativeMedia?: Proto.IMessage
     readonly nativeParticipant: string
 }
 interface Session {
     readonly ingress: TransportIngress
     readonly remove: (() => void)[]
     readonly observed: Map<string, Observed>
+    readonly embedded: Map<string, { chatId: string; messageId: string; content: InboundContent; expiresAt?: number }>
     readonly unsupported: Set<string>
     readonly queue: ZapoMessageEvent[]
     client?: ZapoClient
@@ -178,10 +161,15 @@ export function createTransport(options: TransportOptions): TransportAdapter {
     const timeout = options.startupTimeout ?? 120_000
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300_000) throw new RangeError('Invalid Zapo startup timeout')
     if (options.pairing && !/^\d+$/.test(options.pairing.number)) throw new TypeError('Zapo pairing number must contain digits only')
+    let mediaSequence = 0
     let current: Session | undefined
     function report(error: unknown): void {
         try { options.logger?.error('Zapo adapter ingress failed', { error }) } catch { /* loggers cannot break lifecycle */ }
         try { options.onError?.(error) } catch { /* observers cannot break lifecycle */ }
+    }
+    function diagnostic(reason: string, inGroup: boolean): void {
+        // Never print message text, identifiers, raw payloads or auth data here.
+        try { options.logger?.debug('Zapo adapter ingress', { reason, inGroup }) } catch { /* optional diagnostics */ }
     }
     function active(session: Session): boolean { return current === session && session.ready && !session.failed }
     function ready(): Session {
@@ -202,20 +190,37 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         session.observed.set(key, observed)
         if (session.observed.size > 1024) session.observed.delete(session.observed.keys().next().value!)
     }
-    function quoted(session: Session, source: TransportMessage, context?: Record<string, unknown>): TransportMessageSnapshot | undefined {
+    function markUnsupported(session: Session, key: string): void {
+        session.observed.delete(key)
+        session.unsupported.add(key)
+        if (session.unsupported.size > 1024) session.unsupported.delete(session.unsupported.values().next().value!)
+    }
+    function lookup(session: Session, key: string): Observed | undefined {
+        const original = session.observed.get(key)
+        if (original?.expiresAt !== undefined && original.expiresAt <= Date.now()) {
+            markUnsupported(session, key)
+            return
+        }
+        return original
+    }
+    function quoted(session: Session, source: TransportMessage, context?: Proto.IContextInfo, expiresAt?: number): TransportMessageSnapshot | undefined {
         if (!context || !validId(context.stanzaId) || context.stanzaId === source.id || !context.quotedMessage) return
         if (context.remoteJid && (group.test(source.chatId) ? context.remoteJid : canonical(context.remoteJid)) !== source.chatId) return
         const claimed = identity(context.participant)
-        const cached = session.observed.get(keyFor(source.chatId, context.stanzaId))
+        const cached = lookup(session, keyFor(source.chatId, context.stanzaId))
         if (cached) return (!context.participant || (claimed && same(claimed, cached.snapshot.sender))) ? cached.snapshot : undefined
         if (!claimed || session.unsupported.has(keyFor(source.chatId, context.stanzaId))) return
-        const content = textBody(context.quotedMessage)
+        const content = messageContent(context.quotedMessage, `media-${++mediaSequence}`)
         if (!content || content.context?.expiration) return
         const bot = account(session)
         const fromMe = same(claimed, bot)
         const peer = source.fromMe ? identity(source.chatId) : source.sender
         if (!fromMe && !group.test(source.chatId) && (!peer || !same(peer, claimed))) return
-        return { id: context.stanzaId, sender: fromMe ? bot : !group.test(source.chatId) && peer ? peer : claimed, fromMe, text: content.text }
+        if (content.media) {
+            session.embedded.set(content.media.id, { chatId: source.chatId, messageId: context.stanzaId, content, expiresAt })
+            if (session.embedded.size > 1024) session.embedded.delete(session.embedded.keys().next().value!)
+        }
+        return { id: context.stanzaId, sender: fromMe ? bot : !group.test(source.chatId) && peer ? peer : claimed, fromMe, text: content.text, ...(content.media ? { media: content.media } : {}) }
     }
     function receive(session: Session, event: ZapoMessageEvent): void {
         if (!active(session)) return
@@ -225,41 +230,66 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         const chatId = inGroup ? key.remoteJid : canonical(key.remoteJid)
         if (!chatId) return
         const bot = account(session)
-        const sender = key.fromMe ? bot : inGroup ? identity(key.participant, key.participantAlt) : identity(key.remoteJid, key.remoteJidAlt)
-        if (!sender || (!key.fromMe && same(sender, bot))) return
-        const body = record(event.message)
-        const reaction = record(body?.reactionMessage)
-        if (reaction && Object.keys(body!).filter(k => k !== 'messageContextInfo' && k !== '$unknowns' && body![k] != null).length === 1) {
-            const target = record(reaction.key)
+        // Some group stanzas carry sender aliases in sender_pn/sender_lid rather
+        // than participant_pn/participant_lid. Only use group sender attributes;
+        // do not treat the group chat address or recipient as a sender alias.
+        const attrs = event.rawNode?.attrs
+        const sender = key.fromMe ? bot : inGroup
+            ? identity(key.participant, key.participantAlt, attrs?.participant,
+                attrs?.participant_pn, attrs?.participant_lid, attrs?.sender_pn, attrs?.sender_lid)
+            : identity(key.remoteJid, key.remoteJidAlt)
+        if (!sender || (!key.fromMe && same(sender, bot))) {
+            diagnostic('invalid or conflicting sender identity', inGroup)
+            return
+        }
+        const body = event.message
+        const reaction = body?.reactionMessage
+        if (reaction && contentVariants(body!).length === 1) {
+            const target = reaction.key
             if (validId(target?.id) && typeof reaction.text === 'string' && (!target?.remoteJid || (inGroup ? target.remoteJid : canonical(target.remoteJid)) === chatId)) {
                 session.ingress.reaction({ id: key.id, chatId, sender, fromMe: key.fromMe, text: reaction.text, targetId: target.id })
             }
             return
         }
-        const content = textBody(body)
-        if (!content || event.expirationSeconds || content.context?.expiration) {
-            const id = keyFor(chatId, key.id)
-            session.observed.delete(id)
-            session.unsupported.add(id)
-            if (session.unsupported.size > 1024) session.unsupported.delete(session.unsupported.values().next().value!)
+        // Only unwrap a standalone ephemeral envelope, never view-once or mixed content.
+        const textMessage = body?.ephemeralMessage && contentVariants(body).length === 1
+            ? body.ephemeralMessage.message : body
+        const content = messageContent(textMessage, `media-${++mediaSequence}`)
+        const ttl = event.expirationSeconds || content?.context?.expiration
+        const expiresAt = ttl ? (event.timestampSeconds ?? Date.now() / 1000) * 1000 + ttl * 1000 : undefined
+        if (!content || (expiresAt !== undefined && expiresAt <= Date.now())) {
+            diagnostic(content ? 'message already expired' : 'unsupported message content', inGroup)
+            markUnsupported(session, keyFor(chatId, key.id))
             return
         }
-        const snapshot: TransportMessageSnapshot = { id: key.id, sender, fromMe: key.fromMe, text: content.text, ...(typeof event.pushName === 'string' ? { pushName: event.pushName } : {}) }
+        const snapshot: TransportMessageSnapshot = { id: key.id, sender, fromMe: key.fromMe, text: content.text, ...(content.media ? { media: content.media } : {}), ...(typeof event.pushName === 'string' ? { pushName: event.pushName } : {}) }
         const mentioned = content.context?.mentionedJid
         const mentions = Array.isArray(mentioned) ? [...new Set(mentioned.map(canonical).filter((id): id is string => !!id))] : undefined
         const source: TransportMessage = { ...snapshot, chatId, ...(mentions?.length ? { mentions } : {}) }
-        const original = quoted(session, source, content.context)
+        const original = quoted(session, source, content.context, expiresAt)
         // An embedded quote is never entered into the observed-message cache.
-        remember(session, chatId, { snapshot, nativeParticipant: canonical(inGroup ? key.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
+        remember(session, chatId, { snapshot, expiresAt, nativeMedia: content.nativeMedia, nativeParticipant: canonical(inGroup ? key.participant ?? attrs?.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
+        diagnostic('text accepted for dispatch', inGroup)
         void session.ingress.receive({ ...source, ...(original ? { quoted: original } : {}) }).catch(report)
     }
     function dispatch(session: Session, event: ZapoMessageEvent): void { try { receive(session, event) } catch (error) { report(error) } }
     async function cleanup(session: Session): Promise<void> {
         if (session.cleanup) return session.cleanup
-        session.ready = false; session.dispatching = false; session.accepting = false; session.queue.length = 0; session.observed.clear(); session.unsupported.clear()
+        session.ready = false; session.dispatching = false; session.accepting = false; session.queue.length = 0; session.observed.clear(); session.embedded.clear(); session.unsupported.clear()
         session.reject?.(new TransportError('NOT_READY', 'Zapo startup cancelled'))
-        for (const remove of session.remove.splice(0)) remove()
-        const task = Promise.resolve().then(() => session.client?.disconnect())
+        const task = Promise.resolve().then(async () => {
+            const errors: unknown[] = []
+            for (const remove of session.remove.splice(0)) {
+                try { remove() }
+                catch (error) { session.remove.push(remove); errors.push(error) }
+            }
+            try {
+                await session.client?.disconnect()
+                session.client = undefined
+            } catch (error) { errors.push(error) }
+            if (errors.length === 1) throw errors[0]
+            if (errors.length) throw new AggregateError(errors, 'Zapo cleanup failed')
+        })
         session.cleanup = task
         try {
             await task
@@ -270,12 +300,23 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         }
         catch (error) { session.cleanup = undefined; throw error }
     }
+    function sendOptions(session: Session, { chatId, quoteId, mentions }: TransportDelivery): WaSendMessageOptions {
+        if (!(group.test(chatId) || canonical(chatId) === chatId) || (quoteId !== undefined && !validId(quoteId)) ||
+            mentions?.some(id => canonical(id) !== id)) throw new TypeError('Invalid Zapo delivery')
+        const original = quoteId === undefined ? undefined : lookup(session, keyFor(chatId, quoteId))
+        if (quoteId !== undefined && !original) throw new TransportUnsupportedError('quote of an unobserved Zapo message')
+        return {
+            ...(mentions?.length ? { contextInfo: { mentionedJids: mentions } } : {}),
+            ...(original ? { quote: { id: original.snapshot.id, remoteJid: chatId, participant: original.nativeParticipant,
+                message: original.nativeMedia ?? { conversation: original.snapshot.text } } } : {}),
+        }
+    }
     return {
         name: 'zapo',
         get identity() { return account(ready()) },
         async start(ingress) {
             if (current || owners.get(auth)?.has(sessionId)) throw new TransportError('STARTUP_FAILED', 'Zapo auth session is already owned by a transport')
-            const session: Session = { ingress, remove: [], observed: new Map(), unsupported: new Set(), queue: [], ready: false, dispatching: false, accepting: true, failed: false }
+            const session: Session = { ingress, remove: [], observed: new Map(), embedded: new Map(), unsupported: new Set(), queue: [], ready: false, dispatching: false, accepting: true, failed: false }
             current = session
             const sessions = owners.get(auth) ?? new Set<string>()
             sessions.add(sessionId); owners.set(auth, sessions)
@@ -288,9 +329,9 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                     timer = setTimeout(() => fail(new TransportError('STARTUP_TIMEOUT', 'Zapo startup timed out')), timeout)
                     void (async () => {
                         if (!ownedClient) {
-                            const { WaClient } = await import(nativePackage) as { WaClient: NativeConstructor }
+                            const { WaClient, createNoopLogger } = await import('zapo-js')
                             if (!session.accepting || session.failed) return
-                            ownedClient = new WaClient({ store: auth, sessionId }, options.logger ?? silentLogger)
+                            ownedClient = new WaClient({ store: auth, sessionId }, options.logger ?? createNoopLogger())
                         }
                         if (!session.accepting || session.failed) return
                         const client = ownedClient
@@ -310,7 +351,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                                     const credentials = client.getCredentials()
                                     const bot = identity(credentials?.meJid, credentials?.meLid)
                                     if (!bot || !same(bot, account(session))) {
-                                        session.failed = true; session.ready = false; session.observed.clear(); session.unsupported.clear()
+                                        session.failed = true; session.ready = false; session.observed.clear(); session.embedded.clear(); session.unsupported.clear()
                                         ingress.connectionState?.({ state: 'failed', code: 'ACCOUNT_CHANGED' })
                                     }
                                 } else { opened = true; try { finish() } catch (error) { fail(new TransportError('STARTUP_FAILED', 'Zapo account discovery failed', { cause: error })) } }
@@ -323,7 +364,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                                 if (code === 'AUTHENTICATION' || !['stream_error_force_login', 'failure_client_too_old'].includes(event.reason)) fail(new TransportError(code, 'Zapo connection closed during startup'))
                                 return
                             }
-                            session.failed = true; session.ready = false; session.observed.clear(); session.unsupported.clear(); session.queue.length = 0
+                            session.failed = true; session.ready = false; session.observed.clear(); session.embedded.clear(); session.unsupported.clear(); session.queue.length = 0
                             ingress.connectionState?.({ state: 'failed', code })
                         }
                         client.on('connection', on_connection); session.remove.push(() => { client.off('connection', on_connection) })
@@ -362,7 +403,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                             try {
                                 ingress.invalidateGroup(event.groupJid)
                                 if (event.action === 'add' || event.action === 'remove') {
-                                    const ids = [...new Set((event.participants ?? []).map(participant).filter((p): p is TransportIdentity => !!p).map(p => p.id))]
+                                    const ids = [...new Set((event.participants ?? []).map(p => identity(p.jid, p.lidJid, p.phoneJid)).filter((p): p is TransportIdentity => !!p).map(p => p.id))]
                                     if (ids.length) ingress.membership(event.groupJid, event.action, ids)
                                 }
                             } catch (error) { report(error) }
@@ -386,18 +427,69 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         async stop() { if (current) await cleanup(current) },
         async sendText(request: TransportText) {
             const session = ready()
-            const { chatId, text, quoteId, mentions } = request
-            if (!(group.test(chatId) || canonical(chatId) === chatId) || typeof text !== 'string' || (quoteId !== undefined && !validId(quoteId)) || mentions?.some(id => canonical(id) !== id)) throw new TypeError('Invalid Zapo text delivery')
-            const original = quoteId === undefined ? undefined : session.observed.get(keyFor(chatId, quoteId))
-            if (quoteId !== undefined && !original) throw new TransportUnsupportedError('quote of an unobserved Zapo message')
-            const result = await session.client!.message.send(chatId, { type: 'text', text }, {
-                ...(mentions?.length ? { contextInfo: { mentionedJids: mentions } } : {}),
-                ...(original ? { quote: { id: original.snapshot.id, remoteJid: chatId, participant: original.nativeParticipant, message: { conversation: original.snapshot.text } } } : {}),
-            })
+            const { chatId, text } = request
+            if (typeof text !== 'string') throw new TypeError('Invalid Zapo text delivery')
+            const result = await session.client!.message.send(chatId, { type: 'text', text }, sendOptions(session, request))
             assertActive(session)
             if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the message')
             remember(session, chatId, { snapshot: { id: result.id, sender: account(session), text, fromMe: true }, nativeParticipant: account(session).id })
             return { id: result.id }
+        },
+        async downloadMedia({ chatId, messageId, media, mode }) {
+            const session = ready()
+            const cached = lookup(session, keyFor(chatId, messageId))
+            const embedded = session.embedded.get(media.id)
+            let native: Proto.IMessage | undefined
+            if (cached?.snapshot.media?.id === media.id && cached.snapshot.media.kind === media.kind) {
+                native = cached.nativeMedia
+            } else if (embedded && embedded.chatId === chatId && embedded.messageId === messageId &&
+                embedded.content.media?.kind === media.kind && !session.unsupported.has(keyFor(chatId, messageId))) {
+                if (embedded.expiresAt === undefined || embedded.expiresAt > Date.now()) native = embedded.content.nativeMedia
+            }
+            if (!native) throw new TransportUnsupportedError('unknown or expired Zapo media')
+            const client = session.client!.message
+            if (mode === 'buffer') {
+                const bytes = await client.downloadBytes(native)
+                assertActive(session)
+                return Buffer.from(bytes)
+            }
+            if (mode !== 'stream') throw new TypeError('Invalid Zapo download mode')
+            const stream = await client.download(native)
+            if (!active(session)) stream.destroy()
+            assertActive(session)
+            return stream
+        },
+        async sendMedia(request: TransportMediaSend) {
+            const session = ready()
+            const options = sendOptions(session, request)
+            const { source, kind, caption, fileName } = request
+            const defaults = { image: 'image/jpeg', video: 'video/mp4', audio: 'audio/mpeg', sticker: 'image/webp', document: 'application/octet-stream' }
+            if (!Object.hasOwn(defaults, kind) || (fileName !== undefined && kind !== 'document') ||
+                (caption !== undefined && (kind === 'audio' || kind === 'sticker'))) throw new TransportUnsupportedError('Zapo media fields')
+            let media: Buffer | Readable | string
+            let fetched: Readable | undefined
+            if (Buffer.isBuffer(source)) media = source
+            else if ('stream' in source) media = source.stream
+            else {
+                const url = String(source.url)
+                if (/^https?:\/\//i.test(url)) {
+                    const response = await fetch(url)
+                    if (!response.ok || !response.body) {
+                        await response.body?.cancel()
+                        throw new Error('Zapo media source request failed: ' + response.status)
+                    }
+                    media = fetched = Readable.fromWeb(response.body as NodeWebStream<Uint8Array>)
+                } else media = url.startsWith('file:') ? fileURLToPath(url) : url
+            }
+            try {
+                assertActive(session)
+                const result = await session.client!.message.send(request.chatId, {
+                    type: kind, media, mimetype: request.mimetype ?? defaults[kind], caption, fileName,
+                }, options)
+                assertActive(session)
+                if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the media')
+                return { id: result.id }
+            } finally { fetched?.destroy() }
         },
         async groupMetadata(chatId) {
             const session = ready()
@@ -405,7 +497,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             assertActive(session)
             if (data.jid !== chatId || !group.test(data.jid)) throw new Error('Zapo returned mismatched group metadata')
             const participants: TransportParticipant[] = data.participants.map(p => {
-                const id = participant(p)
+                const id = identity(p.jid, p.lid, p.phoneNumber)
                 if (!id) throw new Error('Invalid Zapo group participant identity')
                 return { ...id, role: p.isSuperAdmin ? 'superadmin' : p.isAdmin ? 'admin' : 'member' }
             })

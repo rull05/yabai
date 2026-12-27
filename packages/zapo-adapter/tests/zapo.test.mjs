@@ -7,7 +7,7 @@ import { createTransport } from '@yabaijs/zapo-adapter'
 import { inspectTransport, TransportError } from 'yabai/transport'
 
 // Exercise the public factory with an isolated native constructor fixture.
-const fakeSdk = 'data:text/javascript,' + encodeURIComponent(`export class WaClient {
+const fakeSdk = 'data:text/javascript,' + encodeURIComponent(`export { createNoopLogger } from ${JSON.stringify(import.meta.resolve('zapo-js'))}; export class WaClient {
     constructor({ store, sessionId }, logger) {
         store.created.push(sessionId)
         store.loggers.push(logger)
@@ -151,7 +151,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
     client.emit('message', incoming('media', { imageMessage: { caption: 'x' } }))
     client.emit('message', incoming('reply5', reply('media')))
     assert.equal(events.messages[1].quoted.text, 'observed'); assert.equal(events.messages[2].quoted.text, 'embedded')
-    assert.equal(events.messages[3].quoted, undefined); assert.equal(events.messages[4].quoted, undefined); assert.equal(events.messages[5].quoted, undefined)
+    assert.equal(events.messages[3].quoted, undefined); assert.equal(events.messages[4].quoted, undefined); assert.equal(events.messages[6].quoted.text, 'x'); assert.equal(events.messages[6].quoted.media.kind, 'image')
     const receipt = await adapter.sendText({ chatId: '1@s.whatsapp.net', quoteId: 'original', mentions: ['2@lid'], text: 'pong' })
     assert.equal(receipt.id, 'sent-1')
     assert.deepEqual(client.calls[0], { chatId: '1@s.whatsapp.net', body: { type: 'text', text: 'pong' }, options: { contextInfo: { mentionedJids: ['2@lid'] }, quote: { id: 'original', remoteJid: '1@s.whatsapp.net', participant: '1@s.whatsapp.net', message: { conversation: 'observed' } } } })
@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(inspectTransport(adapter).capabilities, ['text', 'groupMetadata'])
+    assert.deepEqual(inspectTransport(adapter).capabilities, ['text', 'mediaSend', 'mediaDownload', 'groupMetadata'])
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -249,4 +249,132 @@ test('Zapo native logger is silent by default and explicit loggers are passed un
     const custom = fixture(new Client(), { logger })
     await custom.adapter.start(custom.ingress)
     try { assert.equal(custom.client.store.loggers[0], logger) } finally { await custom.adapter.stop() }
+})
+
+test('group text with sender-key sidecars and native sender aliases reaches ingress', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const key = { remoteJid: '123@g.us', participant: '11@lid', participantAlt: undefined, remoteJidAlt: undefined }
+        const rawNode = { attrs: { participant: '11:3@lid', sender_pn: '1@s.whatsapp.net' } }
+        const distribution = { groupId: '123@g.us', axolotlSenderKeyDistributionMessage: new Uint8Array([1]) }
+        client.emit('message', incoming('sidecar', { conversation: '!ping', senderKeyDistributionMessage: distribution, $$unknownFieldCount: 1 }, key, { rawNode }))
+        client.emit('message', incoming('fast', { extendedTextMessage: { text: '!ping' }, fastRatchetKeySenderKeyDistributionMessage: distribution }, key, { rawNode }))
+        client.emit('message', incoming('control', { senderKeyDistributionMessage: distribution }, key, { rawNode }))
+        client.emit('message', incoming('mixed', { conversation: '!ping', protocolMessage: {}, senderKeyDistributionMessage: distribution }, key, { rawNode }))
+        client.emit('message', incoming('conflict', { conversation: '!ping' }, { ...key, participantAlt: '2@s.whatsapp.net' }, { rawNode }))
+        client.emit('message', incoming('protected', { viewOnceMessage: { message: { conversation: '!ping' } }, senderKeyDistributionMessage: distribution }, key, { rawNode }))
+        assert.deepEqual(events.messages.map(m => m.id), ['sidecar', 'fast'])
+        assert.deepEqual(events.messages[0].sender, { id: '11@lid', phone: '1@s.whatsapp.net' })
+    } finally { await adapter.stop() }
+})
+
+test('compiled Prism group command inherits owner guard and replies through Zapo', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    // The metadata may carry only one of the sender aliases.
+    client.group.queryGroupMetadata = async jid => ({ jid, subject: 'group', announce: false, participants: [
+        { jid: '99@lid', phoneNumber: '9@s.whatsapp.net', isAdmin: true },
+        { jid: '1@s.whatsapp.net' },
+        { jid: '2@s.whatsapp.net' },
+    ] })
+    const reasons = []
+    const logger = { level: 'debug', child() { return this }, trace() {}, debug(message, ctx) { reasons.push([message, ctx]) }, info() {}, warn() {}, error() {} }
+    const transport = createTransport({ auth: client.store, logger })
+    const ping = new Yabai().command('ping', c => c.action('Pong!'))
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .extend(seed => seed.guard(({ sender }) => sender.jid === '1@s.whatsapp.net'))
+        .use(ping).compile().prism()
+    await app.run(); await tick()
+    try {
+        const groupKey = { remoteJid: '123@g.us', participantAlt: undefined, remoteJidAlt: undefined }
+        client.emit('message', incoming('owner', { imageMessage: { caption: '!ping', mimetype: 'image/jpeg' }, senderKeyDistributionMessage: {} }, { ...groupKey, participant: '11@lid' }, { expirationSeconds: 86400, rawNode: { attrs: { sender_pn: '1@s.whatsapp.net' } } }))
+        client.emit('message', incoming('other', { conversation: '!ping' }, { ...groupKey, participant: '2@s.whatsapp.net' }))
+        client.emit('message', incoming('invalid', { conversation: '!ping' }, { ...groupKey, participant: '2@s.whatsapp.net' }, { rawNode: { attrs: { sender_pn: '1@s.whatsapp.net' } } }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.equal(client.calls.length, 1)
+        assert.equal(client.calls[0].chatId, '123@g.us')
+        assert.deepEqual(client.calls[0].body, { type: 'text', text: 'Pong!' })
+        assert.equal(client.calls[0].options.quote.id, 'owner')
+        assert.equal(client.calls[0].options.quote.message.imageMessage.caption, '!ping')
+        assert.ok(reasons.some(([_, ctx]) => ctx.reason === 'invalid or conflicting sender identity' && ctx.inGroup))
+        assert.ok(reasons.some(([_, ctx]) => ctx.reason === 'text accepted for dispatch' && ctx.inGroup))
+    } finally { await app.stop() }
+})
+
+test('failed listener removal does not skip disconnect and can be retried', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress)
+    const off = client.off
+    client.off = function (name, listener) {
+        if (name === 'auth_qr') throw new Error('cannot remove QR listener')
+        return off.call(this, name, listener)
+    }
+    await assert.rejects(adapter.stop(), /cannot remove QR listener/)
+    assert.deepEqual(client.eventNames(), ['auth_qr'])
+    assert.equal(client.closed, 1)
+    await assert.rejects(adapter.start(ingress), /already owned/)
+    client.off = off
+    await adapter.stop()
+    assert.equal(client.closed, 1)
+    assert.deepEqual(client.eventNames(), [])
+    await adapter.start(ingress)
+    await adapter.stop()
+})
+
+test('ephemeral envelopes preserve text and mentions without accepting expired or view-once content', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    const wrap = message => ({ ephemeralMessage: { message } })
+    try {
+        const text = wrap({ extendedTextMessage: { text: '!ping', contextInfo: { expiration: 60, mentionedJid: ['11@lid'] } } })
+        client.emit('message', incoming('active', text))
+        client.emit('message', incoming('expired', text, {}, { timestampSeconds: 1 }))
+        client.emit('message', incoming('protected', wrap({ viewOnceMessage: { message: { conversation: '!ping' } } })))
+        assert.deepEqual(events.messages.map(m => [m.id, m.text, m.mentions]), [['active', '!ping', ['11@lid']]])
+        await assert.rejects(adapter.sendText({ chatId: '1@s.whatsapp.net', text: 'late', quoteId: 'expired' }))
+    } finally { await adapter.stop() }
+})
+
+test('captioned media keeps metadata and mentions, but never dispatches protected captions', async () => {
+    const { adapter, client, ingress, events } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const documentMessage = { caption: '!file', fileName: 'notes.pdf', mimetype: 'application/pdf' }
+        client.emit('message', incoming('doc', { documentWithCaptionMessage: { message: { documentMessage } } }))
+        client.emit('message', incoming('video', { videoMessage: { caption: '!watch', contextInfo: { mentionedJid: ['11@lid'] } } }))
+        client.emit('message', incoming('private', { imageMessage: { caption: '!hidden', viewOnce: true } }))
+        client.emit('message', incoming('empty', { imageMessage: {} }))
+        assert.deepEqual(events.messages.map(m => [m.text, m.media.kind]), [['!file', 'document'], ['!watch', 'video'], ['', 'image']])
+        assert.equal(events.messages[0].media.fileName, 'notes.pdf')
+        assert.deepEqual(events.messages[1].mentions, ['11@lid'])
+    } finally { await adapter.stop() }
+})
+
+test('downloads received and embedded attachments only on request, and sends through the SDK', async () => {
+    const { Readable } = await import('node:stream')
+    const { adapter, client, ingress, events } = fixture()
+    const bytes = Buffer.from('fixture')
+    const downloads = []
+    client.message.downloadBytes = async raw => { downloads.push(raw); return bytes }
+    client.message.download = async raw => { downloads.push(raw); return Readable.from([bytes]) }
+    await adapter.start(ingress); await tick()
+    try {
+        const audio = { audioMessage: { mimetype: 'audio/ogg' } }
+        const sticker = { stickerMessage: { mimetype: 'image/webp' } }
+        client.emit('message', incoming('voice', audio))
+        client.emit('message', incoming('reply', reply('embedded', '11@lid', { quotedMessage: sticker })))
+        const [voice, response] = events.messages
+        assert.equal(downloads.length, 0)
+        const target = { chatId: voice.chatId, messageId: voice.id, media: voice.media, mode: 'buffer' }
+        assert.deepEqual(await adapter.downloadMedia(target), bytes)
+        await assert.rejects(adapter.downloadMedia({ ...target, chatId: '2@lid' }))
+        const stream = await adapter.downloadMedia({ ...target, messageId: 'embedded', media: response.quoted.media, mode: 'stream' })
+        assert.deepEqual(await stream.toArray(), [bytes])
+        assert.deepEqual(downloads, [audio, sticker])
+        const receipt = await adapter.sendMedia({ chatId: voice.chatId, source: bytes, kind: 'document', fileName: 'demo.txt', caption: 'demo', quoteId: voice.id })
+        assert.ok(receipt.id)
+        assert.deepEqual(client.calls[0].body, { type: 'document', media: bytes, mimetype: 'application/octet-stream', fileName: 'demo.txt', caption: 'demo' })
+        assert.deepEqual(client.calls[0].options.quote.message, audio)
+    } finally { await adapter.stop() }
 })
