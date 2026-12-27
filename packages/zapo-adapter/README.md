@@ -80,11 +80,18 @@ final shutdown if they no longer need it.
   Mutation targets must be observed, or acknowledged outgoing sends, with matching chat,
   ownership and group participant. Sent media is targetable before its native echo,
   but cannot be quoted or downloaded until its native payload is observed.
-- Forwarding, outbound interactive messages, native-flow responses,
+- Forward observed ordinary text and media through the native SDK, using a new
+  destination message ID, preserving captions, mentions and forwarding count.
+  Source quote/expiration context is not copied. Known expiring originals,
+  protected messages, embedded-only quotes, selections and compound stickers are
+  not forwardable. Outgoing media requires a native echo before forwarding again.
+  Outgoing text acknowledgements do not expose the destination's native timer;
+  the SDK applies the destination's disappearing-message policy on send.
+- Outbound interactive messages, native-flow responses,
   group administration, view-once content, and full native
   reconnection handling are not implemented in this milestone.
 
-`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation` and `groupMetadata`. Inbound reactions
+`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation`, `forward` and `groupMetadata`. Inbound reactions
 and text quotes are features of normalized ingress rather than outbound capability
 flags. The adapter compiles against the official
 `zapo-js@1.14.0` client, events, logger and store types and loads the SDK on

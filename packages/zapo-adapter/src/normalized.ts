@@ -154,3 +154,17 @@ export function unwrapContent(body: Proto.IMessage | null | undefined, options: 
     }
     return { wrappers, types }
 }
+
+/** Forward the user-visible payload only, not source-chat quote/expiry or
+ * protocol sidecars. Compound stickers need their own forwarding policy. */
+export function forwardPayload(body: Proto.IMessage | undefined, content: InboundContent): Proto.IMessage | undefined {
+    if (!body || content.selection) return
+    if (!content.media) return { conversation: content.text }
+    if (content.nativeMedia?.audioStickerMessage || content.nativeMedia?.lottieStickerMessage) return
+    if (body.imageMessage) return { imageMessage: { ...body.imageMessage, contextInfo: undefined } }
+    if (body.videoMessage) return { videoMessage: { ...body.videoMessage, contextInfo: undefined } }
+    if (body.ptvMessage) return { ptvMessage: { ...body.ptvMessage, contextInfo: undefined } }
+    if (body.audioMessage) return { audioMessage: { ...body.audioMessage, contextInfo: undefined } }
+    if (body.stickerMessage) return { stickerMessage: { ...body.stickerMessage, contextInfo: undefined } }
+    if (body.documentMessage) return { documentMessage: { ...body.documentMessage, contextInfo: undefined } }
+}

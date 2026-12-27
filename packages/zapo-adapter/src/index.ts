@@ -2,9 +2,9 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { fileURLToPath } from 'node:url'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportMessageTarget, TransportMutation, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+import type { TransportAdapter, TransportDelivery, TransportForward, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportMessageTarget, TransportMutation, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
 
-import { messageContent, unwrapContent, type InboundContent } from './normalized.js'
+import { forwardPayload, messageContent, unwrapContent, type InboundContent } from './normalized.js'
 
 import type {
     Logger, LogLevel, Proto, WaClient, WaClientEventMap, WaGroupEventParticipant,
@@ -64,7 +64,13 @@ function same(a: TransportIdentity, b: TransportIdentity): boolean {
     if ((al && bl && al !== bl) || (ap && bp && ap !== bp)) return false
     return !!((al && al === bl) || (ap && ap === bp))
 }
+interface Forwardable {
+    readonly body: Proto.IMessage
+    readonly score: number
+    readonly mentions?: readonly string[]
+}
 interface Observed {
+    readonly forwardable?: Forwardable
     readonly snapshot: TransportMessageSnapshot
     readonly expiresAt?: number
     readonly nativeMedia?: Proto.IMessage
@@ -217,8 +223,15 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         const mentions = Array.isArray(mentioned) ? [...new Set(mentioned.map(canonical).filter((id): id is string => !!id))] : undefined
         const source: TransportMessage = { ...snapshot, chatId, ...(mentions?.length ? { mentions } : {}) }
         const original = quoted(session, source, content.context, expiresAt)
+        // Never forward known disappearing content, even before expiration.
+        const payload = expiresAt === undefined && !normalized.wrappers.includes('ephemeralMessage')
+            ? forwardPayload(body, content) : undefined
+        const score = content.context?.forwardingScore
+        const forwardable = payload ? { body: payload,
+            score: typeof score === 'number' && Number.isInteger(score) && score >= 0 && score <= 0xffffffff ? score : 0,
+            mentions } : undefined
         // An embedded quote is never entered into the observed-message cache.
-        remember(session, chatId, { snapshot, expiresAt, nativeMedia: content.nativeMedia, nativeSelection: content.nativeSelection, nativeParticipant: canonical(inGroup ? key.participant ?? attrs?.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
+        remember(session, chatId, { snapshot, expiresAt, forwardable, nativeMedia: content.nativeMedia, nativeSelection: content.nativeSelection, nativeParticipant: canonical(inGroup ? key.participant ?? attrs?.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
         diagnostic('text accepted for dispatch', inGroup, normalized)
         void session.ingress.receive({ ...source, ...(original ? { quoted: original } : {}) }).catch(report)
     }
@@ -398,7 +411,10 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             const result = await session.client!.message.send(chatId, { type: 'text', text }, sendOptions(session, request))
             assertActive(session)
             if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the message')
-            remember(session, chatId, { snapshot: { id: result.id, sender: account(session), text, fromMe: true }, nativeParticipant: account(session).id })
+            if (!lookup(session, keyFor(chatId, result.id))) remember(session, chatId, {
+                snapshot: { id: result.id, sender: account(session), text, fromMe: true }, nativeParticipant: account(session).id,
+                forwardable: { body: { conversation: text }, score: 0, mentions: request.mentions },
+            })
             return { id: result.id }
         },
         async mutateMessage(request: TransportMutation) {
@@ -433,8 +449,33 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                 if (request.kind === 'delete') markUnsupported(session, cacheKey)
                 else if (request.kind === 'edit') remember(session, request.chatId, {
                     ...original, snapshot: { ...original.snapshot, text: request.text },
+                    forwardable: original.forwardable ? { ...original.forwardable,
+                        body: { conversation: request.text }, mentions: request.mentions } : undefined,
                 })
             }
+            return { id: result.id }
+        },
+        async forwardMessage(request: TransportForward) {
+            const session = ready()
+            const { chatId } = request
+            if (!(group.test(chatId) || canonical(chatId) === chatId)) throw new TypeError('Invalid Zapo forwarding destination')
+            const { original } = mutationTarget(session, request.source)
+            const payload = original.forwardable
+            if (!payload || original.targetOnly || original.expiresAt !== undefined || original.snapshot.media?.viewOnce) {
+                throw new TransportUnsupportedError('forwarding this Zapo message')
+            }
+            const score = Math.min(payload.score + 1, 0xffffffff)
+            const result = await session.client!.message.send(chatId, payload.body, {
+                forward: { score }, ...(payload.mentions?.length ? { mentions: payload.mentions } : {}),
+            })
+            assertActive(session)
+            if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the forward')
+            // Do not overwrite a native echo or reuse the source media handle.
+            if (!lookup(session, keyFor(chatId, result.id))) remember(session, chatId, {
+                snapshot: { id: result.id, sender: account(session), fromMe: true, text: original.snapshot.text },
+                nativeParticipant: account(session).id,
+                ...(original.snapshot.media ? { targetOnly: true } : { forwardable: { ...payload, score } }),
+            })
             return { id: result.id }
         },
         async downloadMedia({ chatId, messageId, media, mode }) {

@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation']))
+    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation', 'forward']))
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -600,4 +600,88 @@ test('mutation rejects embedded and expired originals and does not update cache 
         const rejected = assert.rejects(pending, { code: 'NOT_READY' })
         await adapter.stop(); finish({ id: 'late' }); await rejected
     } finally { await adapter.stop() }
+})
+
+
+test('forwarding preserves native media, captions, mentions and score without source chat context', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us', destination = '2@s.whatsapp.net'
+        const key = { remoteJid: chatId, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        const contextInfo = { stanzaId: 'quoted', participant: '11@lid', quotedMessage: { conversation: 'private quote' }, forwardingScore: 3, mentionedJid: ['11@lid'] }
+        const request = messageId => ({ chatId: destination, source: { chatId, messageId, fromMe: false, participantId: '11@lid' } })
+        client.emit('message', incoming('text', { extendedTextMessage: { text: 'hello @11', contextInfo } }, key))
+        const receipt = await adapter.forwardMessage(request('text'))
+        assert.deepEqual(client.calls.at(-1), { chatId: destination, body: { conversation: 'hello @11' }, options: { forward: { score: 4 }, mentions: ['11@lid'] } })
+        assert.ok(receipt.id)
+        await adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: receipt.id, fromMe: true } })
+        assert.equal(client.calls.at(-1).options.forward.score, 5)
+        const media = { caption: 'caption @11', mimetype: 'image/jpeg', directPath: '/media', mediaKey: new Uint8Array([1, 2]), contextInfo }
+        client.emit('message', incoming('image', { imageMessage: media, senderKeyDistributionMessage: {} }, key))
+        const forwarded = await adapter.forwardMessage(request('image'))
+        assert.deepEqual(client.calls.at(-1), { chatId: destination, body: { imageMessage: { ...media, contextInfo: undefined } }, options: { forward: { score: 4 }, mentions: ['11@lid'] } })
+        assert.equal(media.contextInfo, contextInfo)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: forwarded.id, fromMe: true } }), /forwarding/)
+        for (const [field, part] of [['videoMessage', { caption: 'video' }], ['ptvMessage', {}], ['audioMessage', { ptt: true }], ['stickerMessage', {}], ['documentMessage', { fileName: 'note.txt' }]]) {
+            client.emit('message', incoming(field, { [field]: part }, key))
+            await adapter.forwardMessage(request(field))
+            assert.deepEqual(client.calls.at(-1).body, { [field]: { ...part, contextInfo: undefined } })
+        }
+        client.emit('message', incoming('document-wrap', { documentWithCaptionMessage: { message: { documentMessage: { caption: 'doc' } } } }, key))
+        await adapter.forwardMessage(request('document-wrap'))
+        assert.deepEqual(client.calls.at(-1).body, { documentMessage: { caption: 'doc', contextInfo: undefined } })
+    } finally { await adapter.stop() }
+})
+
+test('forwarding rejects unauthorized, unobserved, protected and expiring sources and stale ACKs', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us', destination = '2@s.whatsapp.net'
+        const key = { remoteJid: chatId, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        const request = messageId => ({ chatId: destination, source: { chatId, messageId, fromMe: false, participantId: '11@lid' } })
+        client.emit('message', incoming('text', { conversation: 'hello' }, key))
+        client.emit('message', incoming('expiring', { conversation: 'temporary' }, key, { expirationSeconds: 3600 }))
+        client.emit('message', incoming('expired', { conversation: 'old' }, key, { expirationSeconds: 1, timestampSeconds: 1 }))
+        client.emit('message', incoming('ephemeral', { ephemeralMessage: { message: { conversation: 'temporary' } } }, key))
+        client.emit('message', incoming('protected', { viewOnceMessage: { message: { imageMessage: {} } } }, key))
+        client.emit('message', incoming('selection', { buttonsResponseMessage: { selectedButtonId: 'hello' } }, key))
+        client.emit('message', incoming('quote', reply('embedded'), key))
+        for (const id of ['expiring', 'expired', 'ephemeral', 'protected', 'selection', 'embedded', 'unknown']) await assert.rejects(adapter.forwardMessage(request(id)))
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), chatId: 'status@broadcast' }), /destination/)
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), source: { ...request('text').source, participantId: '12@lid' } }), /sender/)
+        await assert.rejects(adapter.forwardMessage({ ...request('text'), source: { ...request('text').source, fromMe: true } }), /sender/)
+        assert.equal(client.calls.length, 0)
+        const sent = await adapter.sendText({ chatId: destination, text: 'before' })
+        await adapter.mutateMessage({ kind: 'edit', chatId: destination, messageId: sent.id, fromMe: true, text: 'after' })
+        await adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: sent.id, fromMe: true } })
+        assert.deepEqual(client.calls.at(-1).body, { conversation: 'after' })
+        client.message.send = async () => ({ id: 'failed', ack: { error: '403' } })
+        await assert.rejects(adapter.forwardMessage(request('text')), /acknowledge/)
+        await assert.rejects(adapter.forwardMessage({ chatId, source: { chatId: destination, messageId: 'failed', fromMe: true } }), /unknown/)
+        let finish
+        client.message.send = () => new Promise(resolve => { finish = resolve })
+        const pending = adapter.forwardMessage(request('text'))
+        const rejected = assert.rejects(pending, { code: 'NOT_READY' })
+        await adapter.stop(); finish({ id: 'late' }); await rejected
+    } finally { await adapter.stop() }
+})
+
+test('compiled Yabai command resends through Zapo without adapter-specific application code', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const transport = createTransport({ auth: client.store })
+    let result
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('forward', c => c.action(async ctx => { result = await ctx.resend({}, { to: '2@s.whatsapp.net' }) }))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        client.emit('message', incoming('source', { imageMessage: { caption: '!forward', mimetype: 'image/jpeg' } }))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.equal(result?.key.id, 'sent-1')
+        assert.equal(client.calls.length, 1)
+        assert.deepEqual(client.calls[0], { chatId: '2@s.whatsapp.net', body: { imageMessage: { caption: '!forward', mimetype: 'image/jpeg', contextInfo: undefined } }, options: { forward: { score: 1 } } })
+    } finally { await app.stop() }
 })
