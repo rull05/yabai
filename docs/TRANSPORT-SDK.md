@@ -1,4 +1,4 @@
-# Transport SDK (alpha.4)
+# Transport SDK (alpha.5)
 
 Implement `TransportAdapter` from `yabai/transport`. Export a factory named
 `createTransport` and an adapter-specific `TransportOptions` interface. The
@@ -47,8 +47,8 @@ PN JID), and optional `phone` (full PN JID). The Baileys adapter consults its
 native mapping store for missing inbound sender aliases, with a 250 ms deadline,
 32 concurrent native lookups per socket and in-flight deduplication. Missing
 or invalid mappings preserve the original address. Public `sender.id`, `jid`,
-`lid`, `pn` semantics remain unchanged. This enrichment currently applies to
-incoming messages and reactions, not all group snapshots or quotes.
+`lid`, `pn` semantics remain unchanged. This enrichment applies to
+incoming messages, reactions and group metadata (within the per-socket lookup budget).
 
 Run `npm run test:adapter-sdk` and use `@yabaijs/adapter-testkit` to verify a
 new implementation before publishing. Live protocol tests are separate.

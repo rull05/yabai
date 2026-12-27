@@ -251,3 +251,25 @@ test('inbound native sender aliases are enriched without rewriting the original 
         assert.deepEqual(f.sent.at(-1).message.react.key, incoming.key)
     } finally { await f.app.stop() }
 })
+
+
+test('uncached embedded quotes are exposed through the public Yabai command context', async () => {
+    const f = fixture(), seen = []
+    f.app.command('inspect', c => c.action(async ({ quoted }) => {
+        seen.push(quoted.sender.id, quoted.sender.jid, quoted.text, quoted.media?.kind,
+            quoted.quoted, quoted.isDownloadable(), String(await quoted.download()))
+        return 'inspected'
+    }))
+    const socket = await start(f)
+    try {
+        const incoming = msg('inspect', '')
+        incoming.message = { extendedTextMessage: { text: '!inspect', contextInfo: {
+            stanzaId: 'old-photo', participant: alice.id,
+            quotedMessage: { imageMessage: { caption: 'old caption', mimetype: 'image/png', directPath: '/v/old.enc' } },
+        } } }
+        await receive(socket, incoming)
+        assert.deepEqual(seen, [alice.id, alice.phone, 'old caption', 'image', null, true, 'fixture'])
+        assert.equal(f.sent[0].quote, incoming)
+        assert.equal(f.downloads[0].raw.key.id, 'old-photo')
+    } finally { await f.app.stop() }
+})
