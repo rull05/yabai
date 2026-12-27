@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata']))
+    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation']))
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -533,5 +533,71 @@ test('native unwrapping cannot promote protected, control, ambiguous or cyclic c
         const cycle = { groupMentionedMessage: {} }; cycle.groupMentionedMessage.message = cycle
         client.emit('message', incoming('cycle', cycle))
         assert.deepEqual(events.messages, [])
+    } finally { await adapter.stop() }
+})
+
+
+test('mutations translate all five operations using observed native group targets', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '123@g.us'
+        client.emit('message', incoming('peer', { conversation: 'hello' }, { remoteJid: chatId, participant: '1:3@s.whatsapp.net', participantAlt: '11@lid' }))
+        const peer = { chatId, messageId: 'peer', fromMe: false, participantId: '11@lid' }
+        const key = { remoteJid: chatId, id: 'peer', fromMe: false, participant: '1@s.whatsapp.net' }
+        await adapter.mutateMessage({ ...peer, kind: 'reaction', text: '👍' })
+        await adapter.mutateMessage({ ...peer, kind: 'reaction', text: '' })
+        await adapter.mutateMessage({ ...peer, kind: 'pin', duration: 604800 })
+        await adapter.mutateMessage({ ...peer, kind: 'unpin' })
+        assert.deepEqual(client.calls.map(c => c.body), [
+            { type: 'reaction', target: key, emoji: '👍' }, { type: 'reaction', target: key, emoji: '' },
+            { type: 'pin', target: key, durationSecs: 604800 }, { type: 'unpin', target: key },
+        ])
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'edit', text: 'no' }), /another sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, participantId: '12@lid', kind: 'delete' }), /sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, fromMe: true, kind: 'delete' }), /sender/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, chatId: '456@g.us', kind: 'delete' }), /unknown/)
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'pin', duration: 42 }), /duration/)
+        assert.equal(client.calls.length, 4)
+        const sent = await adapter.sendText({ chatId, text: 'Pong!' })
+        const own = { chatId, messageId: sent.id, fromMe: true, participantId: '99@lid' }
+        await adapter.mutateMessage({ ...own, kind: 'edit', text: 'Pong! 10ms', mentions: ['11@lid'] })
+        assert.deepEqual(client.calls.at(-1), { chatId, body: { type: 'text', text: 'Pong! 10ms' }, options: {
+            contextInfo: { mentionedJids: ['11@lid'] }, editKey: { remoteJid: chatId, id: sent.id, fromMe: true, participant: '99@lid' },
+        } })
+        await adapter.sendText({ chatId, quoteId: sent.id, text: 'quoted' })
+        assert.equal(client.calls.at(-1).options.quote.message.conversation, 'Pong! 10ms')
+        await adapter.mutateMessage({ ...peer, kind: 'delete' })
+        assert.deepEqual(client.calls.at(-1).body, { type: 'revoke', target: key })
+        await assert.rejects(adapter.mutateMessage({ ...peer, kind: 'reaction', text: 'x' }), /unknown/)
+    } finally { await adapter.stop() }
+})
+
+test('mutation rejects embedded and expired originals and does not update cache on native failure', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress); await tick()
+    try {
+        const chatId = '1@s.whatsapp.net'
+        const peer = { chatId, fromMe: false, kind: 'delete' }
+        client.emit('message', incoming('reply', reply('embedded')))
+        client.emit('message', incoming('expired', { conversation: 'old' }, {}, { expirationSeconds: 1, timestampSeconds: 1 }))
+        for (const messageId of ['embedded', 'expired']) await assert.rejects(adapter.mutateMessage({ ...peer, messageId }), /unknown/)
+        const sent = await adapter.sendText({ chatId, text: 'before' })
+        const send = client.message.send
+        client.message.send = async () => ({ id: 'failed', ack: { error: '403' } })
+        await assert.rejects(adapter.mutateMessage({ chatId, messageId: sent.id, fromMe: true, kind: 'edit', text: 'after' }), /acknowledge/)
+        client.message.send = send
+        await adapter.sendText({ chatId, quoteId: sent.id, text: 'quote' })
+        assert.equal(client.calls.at(-1).options.quote.message.conversation, 'before')
+        const media = await adapter.sendMedia({ chatId, source: Buffer.from('demo'), kind: 'image' })
+        await assert.rejects(adapter.sendText({ chatId, quoteId: media.id, text: 'quote' }), /unobserved/)
+        await assert.rejects(adapter.mutateMessage({ chatId, messageId: media.id, fromMe: true, kind: 'edit', text: 'no' }), /non-text/)
+        await adapter.mutateMessage({ chatId, messageId: media.id, fromMe: true, kind: 'reaction', text: '👍' })
+        assert.deepEqual(client.calls.at(-1).body.target, { remoteJid: chatId, id: media.id, fromMe: true })
+        let finish
+        client.message.send = () => new Promise(resolve => { finish = resolve })
+        const pending = adapter.mutateMessage({ chatId, messageId: sent.id, fromMe: true, kind: 'delete' })
+        const rejected = assert.rejects(pending, { code: 'NOT_READY' })
+        await adapter.stop(); finish({ id: 'late' }); await rejected
     } finally { await adapter.stop() }
 })

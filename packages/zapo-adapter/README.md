@@ -76,11 +76,15 @@ final shutdown if they no longer need it.
   close, explicitly stop and restart the application with its saved store.
 - `sender.id` is always available; `jid`, `lid`, and `pn` are available when
   native identifiers allow it. No active PN/LID lookup or invented mapping.
-- Mutation, forwarding, outbound interactive messages, native-flow responses,
+- Outbound edit (own text only), revoke, reaction (including removal), pin and unpin.
+  Mutation targets must be observed, or acknowledged outgoing sends, with matching chat,
+  ownership and group participant. Sent media is targetable before its native echo,
+  but cannot be quoted or downloaded until its native payload is observed.
+- Forwarding, outbound interactive messages, native-flow responses,
   group administration, view-once content, and full native
   reconnection handling are not implemented in this milestone.
 
-`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload` and `groupMetadata`. Inbound reactions
+`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation` and `groupMetadata`. Inbound reactions
 and text quotes are features of normalized ingress rather than outbound capability
 flags. The adapter compiles against the official
 `zapo-js@1.14.0` client, events, logger and store types and loads the SDK on

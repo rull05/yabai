@@ -2,13 +2,13 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { fileURLToPath } from 'node:url'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportMessageTarget, TransportMutation, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
 
 import { messageContent, unwrapContent, type InboundContent } from './normalized.js'
 
 import type {
     Logger, LogLevel, Proto, WaClient, WaClientEventMap, WaGroupEventParticipant,
-    WaGroupParticipant, WaIncomingMessageEvent, WaIncomingMessageKey, WaSendMessageOptions, WaStore,
+    WaGroupParticipant, WaIncomingMessageEvent, WaIncomingMessageKey, WaMessageKey, WaSendMessageContent, WaSendMessageOptions, WaStore,
 } from 'zapo-js'
 
 // Retain the adapter's type export names, backed by the SDK declarations.
@@ -70,6 +70,8 @@ interface Observed {
     readonly nativeMedia?: Proto.IMessage
     readonly nativeSelection?: Proto.IMessage
     readonly nativeParticipant: string
+    /** Sent media can be targeted before its native payload is observed. */
+    readonly targetOnly?: boolean
 }
 interface Session {
     readonly ingress: TransportIngress
@@ -146,7 +148,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         if (context.remoteJid && (group.test(source.chatId) ? context.remoteJid : canonical(context.remoteJid)) !== source.chatId) return
         const claimed = identity(context.participant)
         const cached = lookup(session, keyFor(source.chatId, context.stanzaId))
-        if (cached) return (!context.participant || (claimed && same(claimed, cached.snapshot.sender))) ? cached.snapshot : undefined
+        if (cached) return !cached.targetOnly && (!context.participant || (claimed && same(claimed, cached.snapshot.sender))) ? cached.snapshot : undefined
         if (!claimed || session.unsupported.has(keyFor(source.chatId, context.stanzaId))) return
         const normalized = unwrapContent(context.quotedMessage, { allowEphemeral: false })
         const content = messageContent(normalized.body, `media-${++mediaSequence}`, normalized.nativeEnvelope)
@@ -252,12 +254,28 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         if (!(group.test(chatId) || canonical(chatId) === chatId) || (quoteId !== undefined && !validId(quoteId)) ||
             mentions?.some(id => canonical(id) !== id)) throw new TypeError('Invalid Zapo delivery')
         const original = quoteId === undefined ? undefined : lookup(session, keyFor(chatId, quoteId))
-        if (quoteId !== undefined && !original) throw new TransportUnsupportedError('quote of an unobserved Zapo message')
+        if (quoteId !== undefined && (!original || original.targetOnly)) throw new TransportUnsupportedError('quote of an unobserved Zapo message')
         return {
             ...(mentions?.length ? { contextInfo: { mentionedJids: mentions } } : {}),
             ...(original ? { quote: { id: original.snapshot.id, remoteJid: chatId, participant: original.nativeParticipant,
                 message: original.nativeMedia ?? original.nativeSelection ?? { conversation: original.snapshot.text } } } : {}),
         }
+    }
+    function mutationTarget(session: Session, request: TransportMessageTarget): { original: Observed; target: WaMessageKey } {
+        const { chatId, messageId, fromMe, participantId } = request
+        const inGroup = group.test(chatId)
+        if (!(inGroup || canonical(chatId) === chatId) || !validId(messageId) || typeof fromMe !== 'boolean') {
+            throw new TypeError('Invalid Zapo message target')
+        }
+        const original = lookup(session, keyFor(chatId, messageId))
+        if (!original) throw new TransportUnsupportedError('unknown or expired Zapo message target')
+        const { sender } = original.snapshot
+        if (original.snapshot.fromMe !== fromMe || (inGroup &&
+            (!participantId || (participantId !== sender.id && participantId !== sender.phone)))) {
+            throw new Error('Zapo target no longer matches the requested sender')
+        }
+        return { original, target: { remoteJid: chatId, id: messageId, fromMe,
+            ...(inGroup ? { participant: original.nativeParticipant } : {}) } }
     }
     return {
         name: 'zapo',
@@ -383,6 +401,42 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             remember(session, chatId, { snapshot: { id: result.id, sender: account(session), text, fromMe: true }, nativeParticipant: account(session).id })
             return { id: result.id }
         },
+        async mutateMessage(request: TransportMutation) {
+            const session = ready()
+            const { original, target } = mutationTarget(session, request)
+            let body: WaSendMessageContent
+            let nativeOptions: WaSendMessageOptions = {}
+            switch (request.kind) {
+                case 'edit':
+                    if (!target.fromMe) throw new Error('Cannot edit another sender’s Zapo message')
+                    if (original.targetOnly || original.snapshot.media || original.snapshot.selection) throw new TransportUnsupportedError('editing non-text Zapo messages')
+                    if (typeof request.text !== 'string') throw new TypeError('Invalid Zapo edit text')
+                    body = { type: 'text', text: request.text }
+                    nativeOptions = { ...sendOptions(session, { chatId: request.chatId, mentions: request.mentions }), editKey: target }
+                    break
+                case 'delete': body = { type: 'revoke', target }; break
+                case 'reaction':
+                    if (typeof request.text !== 'string') throw new TypeError('Invalid Zapo reaction text')
+                    body = { type: 'reaction', target, emoji: request.text }; break
+                case 'pin':
+                    if (![86400, 604800, 2592000].includes(request.duration)) throw new TypeError('Invalid Zapo pin duration')
+                    body = { type: 'pin', target, durationSecs: request.duration }; break
+                case 'unpin': body = { type: 'unpin', target }; break
+                default: throw new TransportUnsupportedError('Zapo message mutation')
+            }
+            const result = await session.client!.message.send(request.chatId, body, nativeOptions)
+            assertActive(session)
+            if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the mutation')
+            const cacheKey = keyFor(request.chatId, request.messageId)
+            // Do not overwrite a more recent native observation while awaiting the ACK.
+            if (lookup(session, cacheKey) === original) {
+                if (request.kind === 'delete') markUnsupported(session, cacheKey)
+                else if (request.kind === 'edit') remember(session, request.chatId, {
+                    ...original, snapshot: { ...original.snapshot, text: request.text },
+                })
+            }
+            return { id: result.id }
+        },
         async downloadMedia({ chatId, messageId, media, mode }) {
             const session = ready()
             const cached = lookup(session, keyFor(chatId, messageId))
@@ -436,6 +490,12 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                 }, options)
                 assertActive(session)
                 if (!validId(result.id) || result.ack?.error) throw new Error('Zapo did not acknowledge the media')
+                // Native send only returns an acknowledgement, not the media protobuf.
+                // Retain a target reference without fabricating a quote/download payload.
+                if (!lookup(session, keyFor(request.chatId, result.id))) remember(session, request.chatId, {
+                    snapshot: { id: result.id, sender: account(session), fromMe: true, text: caption ?? '' },
+                    nativeParticipant: account(session).id, targetOnly: true,
+                })
                 return { id: result.id }
             } finally { fetched?.destroy() }
         },
