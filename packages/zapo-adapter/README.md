@@ -60,20 +60,23 @@ final shutdown if they no longer need it.
   credentials, the native message key or native group sender attributes, mentions, and display name.
   Sender-key distribution sidecars and decoder metadata are excluded from
   content classification; control-only and protected payloads remain unsupported.
-- Text commands and replies work in disappearing-message chats, including text in ephemeral envelopes. Expired inbound originals cannot be used for cached replies. The SDK manages the outgoing chat timer.
+- Text commands and replies work in disappearing-message chats, including text in nested ephemeral and group-mentioned envelopes. Expired inbound originals cannot be used for cached replies. The SDK manages the outgoing chat timer.
 - Ordinary image, video, audio, sticker and document attachments are available on demand as a buffer or stream, including same-chat quotes. Receiving an attachment does not download it.
 - Send media from a buffer, readable stream, local file or HTTP(S) URL. Zapo handles upload and delivery.
 - Incoming image, video and document captions route as message text with media metadata. Text replies quote the observed native media without downloading it.
 - Text send and reply to observed text originals. A bounded chat-scoped cache
   supplies the native quote reference. An embedded text quote is readable after
   a cache miss but is not a verified original or a send/mutation target.
+- Inbound button/list responses use the same selection ID and kind as Baileys;
+  ordinary group-mentioned and forwarded envelopes are normalized before classification.
+  Device-sent envelopes are accepted only for self-authored messages with matching destination.
 - Inbound reactions, group metadata, and membership/cache invalidation.
 - Bounded startup queue and timeout, stop/start, terminal close handling and
   stale-operation rejection. No automatic reconnect in alpha.6: on a terminal
   close, explicitly stop and restart the application with its saved store.
 - `sender.id` is always available; `jid`, `lid`, and `pn` are available when
   native identifiers allow it. No active PN/LID lookup or invented mapping.
-- Mutation, forwarding, interactive messages,
+- Mutation, forwarding, outbound interactive messages, native-flow responses,
   group administration, view-once content, and full native
   reconnection handling are not implemented in this milestone.
 
@@ -100,7 +103,7 @@ Verify owner guards using the full JID or bare PN and check a group command.
 
 Enable `logger: new ConsoleLogger('debug')` in `createTransport` and a
 separate Pino logger with `app.useLogger(pino({ level: 'debug' }))`. The adapter
-emits `Zapo adapter ingress` debug events with a reason and group flag, without
+emits `Zapo adapter ingress` debug events with a reason and group flag; unsupported content also reports the envelope and protobuf field names, without
 logging raw messages, identifiers or authentication data in those events. The
 native SDK and application loggers can include sensitive information; keep debug
 logs private. A `text accepted for dispatch` event means the adapter passed text

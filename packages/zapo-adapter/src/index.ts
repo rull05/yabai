@@ -2,7 +2,9 @@ import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { fileURLToPath } from 'node:url'
 import { TransportError, TransportUnsupportedError } from 'yabai/transport'
-import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMedia, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+import type { TransportAdapter, TransportDelivery, TransportIdentity, TransportIngress, TransportMediaSend, TransportMessage, TransportMessageSnapshot, TransportPairingOptions, TransportParticipant, TransportText } from 'yabai/transport'
+
+import { messageContent, unwrapContent, type InboundContent } from './normalized.js'
 
 import type {
     Logger, LogLevel, Proto, WaClient, WaClientEventMap, WaGroupEventParticipant,
@@ -62,75 +64,11 @@ function same(a: TransportIdentity, b: TransportIdentity): boolean {
     if ((al && bl && al !== bl) || (ap && bp && ap !== bp)) return false
     return !!((al && al === bl) || (ap && ap === bp))
 }
-// Native Zapo processes sender-key distribution before emitting the message.
-// These protocol sidecars are not user-visible content; never unwrap protected envelopes.
-function contentVariants(body: Proto.IMessage): string[] {
-    return Object.entries(body).filter(([k, value]) => k !== 'messageContextInfo' && k !== '$unknowns' &&
-        k !== '$$unknownFieldCount' && k !== 'senderKeyDistributionMessage' &&
-        k !== 'fastRatchetKeySenderKeyDistributionMessage' && value != null).map(([k]) => k)
-}
-interface InboundContent {
-    text: string
-    context?: Proto.IContextInfo
-    media?: TransportMedia
-    nativeMedia?: Proto.IMessage
-}
-function messageContent(body: Proto.IMessage | null | undefined, messageId: string): InboundContent | undefined {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return
-    const variants = contentVariants(body)
-    if (variants.length !== 1) return
-    if (variants[0] === 'conversation' && typeof body.conversation === 'string') return { text: body.conversation }
-    const extended = variants[0] === 'extendedTextMessage' ? body.extendedTextMessage : undefined
-    if (extended && typeof extended.text === 'string') return { text: extended.text, context: extended.contextInfo ?? undefined }
-    let kind: TransportMedia['kind']
-    let part
-    let nativeMedia: Proto.IMessage
-    switch (variants[0]) {
-        case 'imageMessage':
-            kind = 'image'
-            part = body.imageMessage
-            nativeMedia = { imageMessage: part }
-            break
-        case 'videoMessage':
-            kind = 'video'
-            part = body.videoMessage
-            nativeMedia = { videoMessage: part }
-            break
-        case 'documentWithCaptionMessage': {
-            const inner = body.documentWithCaptionMessage?.message
-            if (!inner || contentVariants(inner).length !== 1 || !inner.documentMessage) return
-            kind = 'document'
-            part = inner.documentMessage
-            nativeMedia = { documentWithCaptionMessage: body.documentWithCaptionMessage }
-            break
-        }
-        case 'audioMessage':
-            kind = 'audio'
-            part = body.audioMessage
-            nativeMedia = { audioMessage: part }
-            break
-        case 'stickerMessage':
-            kind = 'sticker'
-            part = body.stickerMessage
-            nativeMedia = { stickerMessage: part }
-            break
-        case 'documentMessage':
-            kind = 'document'
-            part = body.documentMessage
-            nativeMedia = { documentMessage: part }
-            break
-        default: return
-    }
-    if (!part || ('viewOnce' in part && part.viewOnce)) return
-    const media: TransportMedia = { id: messageId, kind, mimetype: part.mimetype ?? undefined,
-        ...('isAnimated' in part && typeof part.isAnimated === 'boolean' ? { animated: part.isAnimated } : {}),
-        ...('fileName' in part && typeof part.fileName === 'string' ? { fileName: part.fileName } : {}) }
-    return { text: 'caption' in part && typeof part.caption === 'string' ? part.caption : '', media, nativeMedia, context: part.contextInfo ?? undefined }
-}
 interface Observed {
     readonly snapshot: TransportMessageSnapshot
     readonly expiresAt?: number
     readonly nativeMedia?: Proto.IMessage
+    readonly nativeSelection?: Proto.IMessage
     readonly nativeParticipant: string
 }
 interface Session {
@@ -167,9 +105,9 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         try { options.logger?.error('Zapo adapter ingress failed', { error }) } catch { /* loggers cannot break lifecycle */ }
         try { options.onError?.(error) } catch { /* observers cannot break lifecycle */ }
     }
-    function diagnostic(reason: string, inGroup: boolean): void {
+    function diagnostic(reason: string, inGroup: boolean, shape?: { wrappers: string[]; types: string[] }): void {
         // Never print message text, identifiers, raw payloads or auth data here.
-        try { options.logger?.debug('Zapo adapter ingress', { reason, inGroup }) } catch { /* optional diagnostics */ }
+        try { options.logger?.debug('Zapo adapter ingress', { reason, inGroup, ...(shape ? { wrappers: shape.wrappers, contentTypes: shape.types } : {}) }) } catch { /* optional diagnostics */ }
     }
     function active(session: Session): boolean { return current === session && session.ready && !session.failed }
     function ready(): Session {
@@ -210,7 +148,8 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         const cached = lookup(session, keyFor(source.chatId, context.stanzaId))
         if (cached) return (!context.participant || (claimed && same(claimed, cached.snapshot.sender))) ? cached.snapshot : undefined
         if (!claimed || session.unsupported.has(keyFor(source.chatId, context.stanzaId))) return
-        const content = messageContent(context.quotedMessage, `media-${++mediaSequence}`)
+        const normalized = unwrapContent(context.quotedMessage, { allowEphemeral: false })
+        const content = messageContent(normalized.body, `media-${++mediaSequence}`, normalized.nativeEnvelope)
         if (!content || content.context?.expiration) return
         const bot = account(session)
         const fromMe = same(claimed, bot)
@@ -220,7 +159,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             session.embedded.set(content.media.id, { chatId: source.chatId, messageId: context.stanzaId, content, expiresAt })
             if (session.embedded.size > 1024) session.embedded.delete(session.embedded.keys().next().value!)
         }
-        return { id: context.stanzaId, sender: fromMe ? bot : !group.test(source.chatId) && peer ? peer : claimed, fromMe, text: content.text, ...(content.media ? { media: content.media } : {}) }
+        return { id: context.stanzaId, sender: fromMe ? bot : !group.test(source.chatId) && peer ? peer : claimed, fromMe, text: content.text, ...(content.media ? { media: content.media } : {}), ...(content.selection ? { selection: content.selection } : {}) }
     }
     function receive(session: Session, event: ZapoMessageEvent): void {
         if (!active(session)) return
@@ -242,34 +181,43 @@ export function createTransport(options: TransportOptions): TransportAdapter {
             diagnostic('invalid or conflicting sender identity', inGroup)
             return
         }
-        const body = event.message
+        const normalized = unwrapContent(event.message, {
+            allowEphemeral: true,
+            // Device-sent envelopes are self-device echoes, not claims about
+            // another sender. Check a supplied destination against the chat.
+            allowDeviceSent: destination => key.fromMe && (!destination ||
+                (inGroup ? destination === chatId : canonical(destination) === chatId ||
+                    (canonical(destination) !== undefined && canonical(destination) === canonical(key.remoteJidAlt)))),
+        })
+        const body = normalized.body
         const reaction = body?.reactionMessage
-        if (reaction && contentVariants(body!).length === 1) {
+        if (reaction) {
+            // Do not dispatch an expired reaction from an ephemeral envelope.
+            const ttl = event.expirationSeconds
+            if (ttl && ((event.timestampSeconds ?? Date.now() / 1000) + ttl) * 1000 <= Date.now()) return
             const target = reaction.key
             if (validId(target?.id) && typeof reaction.text === 'string' && (!target?.remoteJid || (inGroup ? target.remoteJid : canonical(target.remoteJid)) === chatId)) {
                 session.ingress.reaction({ id: key.id, chatId, sender, fromMe: key.fromMe, text: reaction.text, targetId: target.id })
             }
             return
         }
-        // Only unwrap a standalone ephemeral envelope, never view-once or mixed content.
-        const textMessage = body?.ephemeralMessage && contentVariants(body).length === 1
-            ? body.ephemeralMessage.message : body
-        const content = messageContent(textMessage, `media-${++mediaSequence}`)
+        const content = messageContent(body, `media-${++mediaSequence}`, normalized.nativeEnvelope)
         const ttl = event.expirationSeconds || content?.context?.expiration
         const expiresAt = ttl ? (event.timestampSeconds ?? Date.now() / 1000) * 1000 + ttl * 1000 : undefined
         if (!content || (expiresAt !== undefined && expiresAt <= Date.now())) {
-            diagnostic(content ? 'message already expired' : 'unsupported message content', inGroup)
-            markUnsupported(session, keyFor(chatId, key.id))
+            diagnostic(content ? 'message already expired' : 'unsupported message content', inGroup, normalized)
+            const cacheKey = keyFor(chatId, key.id)
+            if (!session.observed.has(cacheKey)) markUnsupported(session, cacheKey)
             return
         }
-        const snapshot: TransportMessageSnapshot = { id: key.id, sender, fromMe: key.fromMe, text: content.text, ...(content.media ? { media: content.media } : {}), ...(typeof event.pushName === 'string' ? { pushName: event.pushName } : {}) }
+        const snapshot: TransportMessageSnapshot = { id: key.id, sender, fromMe: key.fromMe, text: content.text, ...(content.media ? { media: content.media } : {}), ...(content.selection ? { selection: content.selection } : {}), ...(typeof event.pushName === 'string' ? { pushName: event.pushName } : {}) }
         const mentioned = content.context?.mentionedJid
         const mentions = Array.isArray(mentioned) ? [...new Set(mentioned.map(canonical).filter((id): id is string => !!id))] : undefined
         const source: TransportMessage = { ...snapshot, chatId, ...(mentions?.length ? { mentions } : {}) }
         const original = quoted(session, source, content.context, expiresAt)
         // An embedded quote is never entered into the observed-message cache.
-        remember(session, chatId, { snapshot, expiresAt, nativeMedia: content.nativeMedia, nativeParticipant: canonical(inGroup ? key.participant ?? attrs?.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
-        diagnostic('text accepted for dispatch', inGroup)
+        remember(session, chatId, { snapshot, expiresAt, nativeMedia: content.nativeMedia, nativeSelection: content.nativeSelection, nativeParticipant: canonical(inGroup ? key.participant ?? attrs?.participant : key.fromMe ? bot.id : key.remoteJid) ?? sender.id })
+        diagnostic('text accepted for dispatch', inGroup, normalized)
         void session.ingress.receive({ ...source, ...(original ? { quoted: original } : {}) }).catch(report)
     }
     function dispatch(session: Session, event: ZapoMessageEvent): void { try { receive(session, event) } catch (error) { report(error) } }
@@ -308,7 +256,7 @@ export function createTransport(options: TransportOptions): TransportAdapter {
         return {
             ...(mentions?.length ? { contextInfo: { mentionedJids: mentions } } : {}),
             ...(original ? { quote: { id: original.snapshot.id, remoteJid: chatId, participant: original.nativeParticipant,
-                message: original.nativeMedia ?? { conversation: original.snapshot.text } } } : {}),
+                message: original.nativeMedia ?? original.nativeSelection ?? { conversation: original.snapshot.text } } } : {}),
         }
     }
     return {
