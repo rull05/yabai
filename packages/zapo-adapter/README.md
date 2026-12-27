@@ -87,11 +87,17 @@ final shutdown if they no longer need it.
   not forwardable. Outgoing media requires a native echo before forwarding again.
   Outgoing text acknowledgements do not expose the destination's native timer;
   the SDK applies the destination's disappearing-message policy on send.
-- Outbound interactive messages, native-flow responses,
-  group administration, view-once content, and full native
-  reconnection handling are not implemented in this milestone.
+- Group add, remove, promote and demote via native participant APIs. Every
+  requested participant must have a distinct successful result; partial server
+  success is reported as failure, not rolled back. PN/LID aliases must be present
+  in the native response to match across address types.
+- Group announcement and metadata-edit restriction settings, and invite-code
+  lookup. The existing core bridge invalidates group metadata after mutations,
+  including partial failures. WhatsApp enforces the bot's group permissions.
+- Outbound interactive messages, native-flow responses, view-once content,
+  and full native reconnection handling are not implemented in this milestone.
 
-`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation`, `forward` and `groupMetadata`. Inbound reactions
+`inspectTransport` advertises `text`, `mediaSend`, `mediaDownload`, `messageMutation`, `forward`, `groupMetadata`, `groupParticipants`, `groupSettings` and `groupInvite`. Inbound reactions
 and text quotes are features of normalized ingress rather than outbound capability
 flags. The adapter compiles against the official
 `zapo-js@1.14.0` client, events, logger and store types and loads the SDK on

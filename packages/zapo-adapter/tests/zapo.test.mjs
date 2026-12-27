@@ -161,7 +161,7 @@ test('observed quote wins; uncached text fallback validates chat and is never a 
 
 test('group metadata and membership invalidate cache; advertises only implemented operations', async () => {
     const { adapter, client, ingress, events } = fixture()
-    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation', 'forward']))
+    assert.deepEqual(new Set(inspectTransport(adapter).capabilities), new Set(['text', 'mediaSend', 'mediaDownload', 'groupMetadata', 'messageMutation', 'forward', 'groupParticipants', 'groupSettings', 'groupInvite']))
     await adapter.start(ingress); await tick()
     const data = await adapter.groupMetadata('123@g.us')
     assert.deepEqual(data.participants, [{ id: '99@lid', phone: '9@s.whatsapp.net', role: 'superadmin' }, { id: '11@lid', phone: '1@s.whatsapp.net', role: 'admin' }])
@@ -683,5 +683,130 @@ test('compiled Yabai command resends through Zapo without adapter-specific appli
         assert.equal(result?.key.id, 'sent-1')
         assert.equal(client.calls.length, 1)
         assert.deepEqual(client.calls[0], { chatId: '2@s.whatsapp.net', body: { imageMessage: { caption: '!forward', mimetype: 'image/jpeg', contextInfo: undefined } }, options: { forward: { score: 1 } } })
+    } finally { await app.stop() }
+})
+
+
+function groupOperations(client) {
+    const calls = []
+    let outcomes
+    for (const action of ['add', 'remove', 'promote', 'demote']) {
+        client.group[`${action}Participants`] = async (jid, participants) => {
+            calls.push([action, jid, [...participants]])
+            return outcomes ?? participants.map(jid => ({ jid, status: 'ok', code: 200 }))
+        }
+    }
+    client.group.setSetting = async (...args) => { calls.push(['setting', ...args]) }
+    client.group.queryInviteCode = async jid => { calls.push(['invite', jid]); return 'Abc_123-xyz' }
+    return { calls, set outcomes(value) { outcomes = value } }
+}
+
+test('group administration maps all participant actions, settings and invite lookup', async () => {
+    const { adapter, client, ingress } = fixture()
+    const { calls } = groupOperations(client)
+    await adapter.start(ingress)
+    try {
+        const jid = '123@g.us', participants = Object.freeze(['1@s.whatsapp.net', '22@lid'])
+        for (const action of ['add', 'remove', 'promote', 'demote']) await adapter.groupParticipantsUpdate(jid, participants, action)
+        for (const setting of ['announcement', 'not_announcement', 'locked', 'unlocked']) await adapter.groupSettingUpdate(jid, setting)
+        assert.equal(await adapter.groupInviteCode(jid), 'Abc_123-xyz')
+        assert.deepEqual(calls, [
+            ...['add', 'remove', 'promote', 'demote'].map(action => [action, jid, participants]),
+            ['setting', jid, 'announcement', true], ['setting', jid, 'announcement', false],
+            ['setting', jid, 'restrict', true], ['setting', jid, 'restrict', false], ['invite', jid],
+        ])
+    } finally { await adapter.stop() }
+})
+
+test('group participant results require complete distinct successful acknowledgements with verified aliases', async () => {
+    const { adapter, client, ingress } = fixture()
+    const ops = groupOperations(client)
+    await adapter.start(ingress)
+    try {
+        const jid = '123@g.us', participants = ['1@s.whatsapp.net', '22@lid']
+        const ok = (jid, extra = {}) => ({ jid, status: 'ok', code: 200, ...extra })
+        const run = () => adapter.groupParticipantsUpdate(jid, participants, 'add')
+        ops.outcomes = [ok('22@lid'), ok('11@lid', { phoneNumber: '1@s.whatsapp.net' })]
+        await run()
+        for (const results of [
+            [], [ok('22@lid')], [ok('1@s.whatsapp.net'), ok('22@lid', { status: 'error', code: 403 })],
+            [ok('1@s.whatsapp.net'), ok('22@lid', { code: 409 })],
+            [ok('1@s.whatsapp.net'), ok('1@s.whatsapp.net')], [ok('1@s.whatsapp.net'), ok('33@lid')],
+            [ok('11@lid'), ok('22@lid')],
+            [ok('1@s.whatsapp.net', { phoneNumber: '3@s.whatsapp.net' }), ok('22@lid')],
+            [ok('1@s.whatsapp.net'), ok('22@lid', { phoneNumber: '1@s.whatsapp.net' })],
+        ]) {
+            ops.outcomes = results
+            await assert.rejects(run, /participant/)
+        }
+    } finally { await adapter.stop() }
+})
+
+test('group administration rejects invalid requests before native calls and propagates native failures', async () => {
+    const { adapter, client, ingress } = fixture()
+    const { calls } = groupOperations(client)
+    const jid = '123@g.us'
+    await assert.rejects(adapter.groupInviteCode(jid), { code: 'NOT_READY' })
+    await adapter.start(ingress)
+    try {
+        for (const [chat, ids, action] of [
+            ['1@s.whatsapp.net', ['22@lid'], 'add'], [jid, [], 'add'], [jid, ['bad'], 'add'],
+            [jid, ['22:1@lid'], 'add'], [jid, ['22@lid', '22@lid'], 'add'], [jid, ['22@lid'], 'ban'],
+        ]) await assert.rejects(adapter.groupParticipantsUpdate(chat, ids, action), TypeError)
+        await assert.rejects(adapter.groupSettingUpdate(jid, 'invalid'), TypeError)
+        await assert.rejects(adapter.groupSettingUpdate('1@s.whatsapp.net', 'locked'), TypeError)
+        await assert.rejects(adapter.groupInviteCode('1@s.whatsapp.net'), TypeError)
+        assert.equal(calls.length, 0)
+        const denied = new Error('403 not authorized')
+        client.group.setSetting = async () => { throw denied }
+        client.group.removeParticipants = async () => { throw denied }
+        await assert.rejects(adapter.groupSettingUpdate(jid, 'locked'), error => error === denied)
+        await assert.rejects(adapter.groupParticipantsUpdate(jid, ['22@lid'], 'remove'), error => error === denied)
+        for (const value of ['', 'https://example.com', 'bad code', undefined]) {
+            client.group.queryInviteCode = async () => value
+            await assert.rejects(adapter.groupInviteCode(jid), /invite code/)
+        }
+    } finally { await adapter.stop() }
+})
+
+test('group operations reject late results after transport stop', async () => {
+    const { adapter, client, ingress } = fixture()
+    await adapter.start(ingress)
+    const pending = []
+    client.group.addParticipants = () => new Promise(resolve => pending.push(() => resolve([{ jid: '22@lid', status: 'ok', code: 200 }])))
+    client.group.setSetting = () => new Promise(resolve => pending.push(resolve))
+    client.group.queryInviteCode = () => new Promise(resolve => pending.push(() => resolve('code')))
+    const jid = '123@g.us'
+    const rejected = [adapter.groupParticipantsUpdate(jid, ['22@lid'], 'add'), adapter.groupSettingUpdate(jid, 'locked'), adapter.groupInviteCode(jid)]
+        .map(promise => assert.rejects(promise, { code: 'NOT_READY' }))
+    assert.equal(pending.length, 3)
+    await adapter.stop()
+    pending.forEach(resolve => resolve())
+    await Promise.all(rejected)
+})
+
+test('compiled Yabai group command uses existing chat API and invalidates metadata on success and partial failure', async () => {
+    const { Yabai } = await import('yabai')
+    const client = new Client()
+    const ops = groupOperations(client)
+    const transport = createTransport({ auth: client.store })
+    const results = []
+    const app = new Yabai({ transport }).withOptions({ prefix: '!' })
+        .command('admin', c => c.action(async ({ chat }) => {
+            results.push([await chat.promote(['11@lid', '22@lid']), await chat.getInviteCode()])
+        }))
+        .compile().prism()
+    await app.run(); await tick()
+    try {
+        const jid = '123@g.us', key = { remoteJid: jid, participant: '11@lid', participantAlt: '1@s.whatsapp.net' }
+        client.emit('message', incoming('admin-1', { conversation: '!admin' }, key))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(results, [[true, 'Abc_123-xyz']])
+        assert.equal(app.caches.groups.get(jid), undefined)
+        ops.outcomes = [{ jid: '11@lid', status: 'ok', code: 200 }, { jid: '22@lid', status: 'error', code: 403 }]
+        client.emit('message', incoming('admin-2', { conversation: '!admin' }, key))
+        for (let i = 0; i < 10; i++) await tick()
+        assert.deepEqual(results, [[true, 'Abc_123-xyz'], [false, 'Abc_123-xyz']])
+        assert.equal(app.caches.groups.get(jid), undefined)
     } finally { await app.stop() }
 })

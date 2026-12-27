@@ -540,6 +540,57 @@ export function createTransport(options: TransportOptions): TransportAdapter {
                 return { id: result.id }
             } finally { fetched?.destroy() }
         },
+        async groupParticipantsUpdate(chatId, participants, action) {
+            const session = ready()
+            if (typeof chatId !== 'string' || !group.test(chatId) || !Array.isArray(participants) || participants.length === 0 ||
+                participants.some(id => typeof id !== 'string' || canonical(id) !== id) ||
+                new Set(participants).size !== participants.length) throw new TypeError('Invalid Zapo group participant update')
+            const requested = [...participants]
+            const native = session.client!.group
+            const operation = action === 'add' ? native.addParticipants
+                : action === 'remove' ? native.removeParticipants
+                : action === 'promote' ? native.promoteParticipants
+                : action === 'demote' ? native.demoteParticipants : undefined
+            if (!operation) throw new TypeError('Invalid Zapo group participant action')
+            const results = await operation.call(native, chatId, requested)
+            assertActive(session)
+            // An IQ may succeed despite a rejected participant. Match each outcome
+            // to exactly one requested identity, including a server-provided PN alias.
+            // Do not infer a PN from a LID or treat missing outcomes as success.
+            if (!Array.isArray(results) || results.length !== requested.length) throw new Error('Zapo returned incomplete group participant results')
+            const requestedIds = new Set(requested)
+            const remaining = new Set(requestedIds)
+            for (const result of results) {
+                if (!result || result.status !== 'ok' || result.code !== 200) throw new Error('Zapo rejected one or more participant updates')
+                const resolved = identity(result.jid, result.phoneNumber)
+                if (!resolved) throw new Error('Invalid Zapo group participant result identity')
+                const matches = [resolved.id, resolved.phone].filter((id): id is string => !!id && requestedIds.has(id))
+                if (matches.length !== 1 || !remaining.has(matches[0])) throw new Error('Zapo returned mismatched group participant results')
+                remaining.delete(matches[0])
+            }
+            if (remaining.size) throw new Error('Zapo returned incomplete group participant results')
+        },
+        async groupSettingUpdate(chatId, setting) {
+            const session = ready()
+            if (typeof chatId !== 'string' || !group.test(chatId)) throw new TypeError('Invalid Zapo group address')
+            const native = session.client!.group
+            switch (setting) {
+                case 'announcement': await native.setSetting(chatId, 'announcement', true); break
+                case 'not_announcement': await native.setSetting(chatId, 'announcement', false); break
+                case 'locked': await native.setSetting(chatId, 'restrict', true); break
+                case 'unlocked': await native.setSetting(chatId, 'restrict', false); break
+                default: throw new TypeError('Invalid Zapo group setting')
+            }
+            assertActive(session)
+        },
+        async groupInviteCode(chatId) {
+            const session = ready()
+            if (typeof chatId !== 'string' || !group.test(chatId)) throw new TypeError('Invalid Zapo group address')
+            const code = await session.client!.group.queryInviteCode(chatId)
+            assertActive(session)
+            if (typeof code !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(code)) throw new Error('Invalid Zapo group invite code')
+            return code
+        },
         async groupMetadata(chatId) {
             const session = ready()
             const data = await session.client!.group.queryGroupMetadata(chatId)
